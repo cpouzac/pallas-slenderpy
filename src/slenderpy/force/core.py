@@ -38,6 +38,16 @@ def _check_finite(name: str, value: float) -> None:
     if not math.isfinite(value):
         raise ValueError(f"{name} must be finite, got {value}")
 
+def _check_bundle(nc: int | None, c: int | None = None) -> None:
+    """Validate optional bundle parameters nc and c."""
+    if nc is None:
+        if c not in (None, 0):
+            raise ValueError("c can only be set when nc is specified")
+        return
+    if not isinstance(nc, int) or nc < 1:
+        raise ValueError(f"nc must be an integer >= 1")
+    if c is not None and (not isinstance(c, int) or not (0 <= c < nc)):
+        raise ValueError(f"c must be an integer in [0, {nc - 1}]")
 
 def _as_pair(value) -> tuple[float, float] | None:
     """``(y, z)`` pair from a real or a 2-tuple of reals, None otherwise."""
@@ -50,6 +60,7 @@ def _as_pair(value) -> tuple[float, float] | None:
     ):
         return float(value[0]), float(value[1])
     return None
+
 
 
 class Force(ABC):
@@ -93,7 +104,6 @@ class ForceSum(Force):
     terms: tuple[Force, ...]
 
     def __call__(self, x, t, y, z, vy, vz):
-        fy, fz = 0.0, 0.0
         for term in self.terms:
             term_y, term_z = term(x, t, y, z, vy, vz)
             fy = fy + term_y
@@ -114,10 +124,17 @@ class Constant(Force):
         Force per unit length along ``y`` (N/m).
     fz
         Force per unit length along ``z`` (N/m).
+    nc
+        Optionnal: number of cables in the Bundle. Default is None (no Bundle).
+    c
+        Optionnal: cable number on which the force is applied, if on a Bundle. 
+        Default is None, the force is applied on every cable of the Bundle.
     """
 
     fy: float
     fz: float
+    nc: int | None = None
+    c: int | None = None
 
     def __post_init__(self) -> None:
         _check_finite("fy", self.fy)
@@ -125,7 +142,20 @@ class Constant(Force):
 
     def __call__(self, x, t, y, z, vy, vz):
         x = np.asarray(x, dtype=float)
-        return np.full_like(x, self.fy), np.full_like(x, self.fz)
+
+        if self.nc is None:
+            return np.full_like(x, self.fy), np.full_like(x, self.fz)
+
+        if self.c is None:
+            return np.full((self.nc, x.size), self.fy, dtype=float), np.full((self.nc, x.size), self.fz, dtype=float)
+
+        res_fz = np.zeros((self.nc, x.size), dtype=float)
+        res_fz[self.c, :] = self.fz
+
+        res_fy = np.zeros((self.nc, x.size), dtype=float)
+        res_fy[self.c, :] = self.fy
+
+        return res_fy, res_fz
 
 
 @dataclass(frozen=True)
@@ -169,16 +199,26 @@ class Gravity(Force):
     ----------
     mass
         Mass per unit length (kg/m).
+    nc
+        Optionnal: number of cables in the Bundle. Default is None (no Bundle).
+        Gravity applied to every cable.
     """
 
     mass: float
+    nc: int | None = None
+
 
     def __post_init__(self) -> None:
         _check_positive("mass", self.mass)
 
     def __call__(self, x, t, y, z, vy, vz):
         x = np.asarray(x, dtype=float)
-        return np.zeros_like(x), np.full_like(x, -_GRAVITY * self.mass)
+
+        if self.nc is None:
+            return np.zeros_like(x), np.full_like(x, -_GRAVITY * self.mass)
+
+        res = np.full((nc, x.size), -_GRAVITY * self.mass, dtype=float)
+        return np.zeros_like(res), res
 
 
 @dataclass(frozen=True)
@@ -209,6 +249,11 @@ class PointExcitation(Force):
         Start of the excitation (s).
     t_end
         End of the excitation (s).
+    nc
+        Optionnal: number of cables in the Bundle. Default is None (no Bundle).
+    c
+        Optionnal: cable number on which the excitation is applied, if on a Bundle. Default is 0.
+    
     """
 
     frequency: float
@@ -216,6 +261,9 @@ class PointExcitation(Force):
     position: float
     t_start: float = 0.0
     t_end: float = math.inf
+    nc: int | None = None
+    c: int = 0
+
 
     def __post_init__(self) -> None:
         _check_positive("frequency", self.frequency)
@@ -244,4 +292,10 @@ class PointExcitation(Force):
             width = 0.5 * (x[node + 1] - x[node - 1])
             phase = 2.0 * np.pi * self.frequency * (t - self.t_start)
             fz[node] = self.amplitude * np.sin(phase) / width
-        return 0.0, fz
+        
+        if self.nc is None:
+            return np.zeros_like(x), fz
+
+        res = np.zeros((self.nc, x.size), dtype=fz.dtype)
+        res[self.c, :] = fz
+        return np.zeros_like(res), res
