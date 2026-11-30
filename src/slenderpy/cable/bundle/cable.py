@@ -112,9 +112,6 @@ class Cable:
 
 
 
-
-    ######## AJOUTER MASSE ENTRETOISE ????? ################
-
     def static_shape(self, s: floatArray) -> floatArray:
         """Catenary rest shape at curvilinear span abscissae ``s`` in [0, 1].
 
