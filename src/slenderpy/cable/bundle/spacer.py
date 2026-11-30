@@ -1,14 +1,22 @@
 """Spacer descriptors for bundled conductors.
 
-A bundle of N sub-conductors is held in a fixed geometric arrangement by
-spacers installed at discrete locations along the span. Each spacer is
-described by its curvilinear location s in ]0, 1[ and a set of edges, where
-each edge couples one pair of sub-conductors via a linear spring-dashpot in
-the plane perpendicular to the span (the normal-binormal plane of the local
-triad). Rotational and torsional stiffnesses are omitted; see
-doc/bundle.rst for the rationale and references.
-"""
+A bundle of N sub-conductors is coupled by spacers installed at discrete
+normalized curvilinear locations ``s`` in ``]0, 1[`` along the span. Each
+:class:`Spacer` holds a tuple of :class:`SpacerEdge` descriptors, where each
+edge links a pair of sub-conductors ``(i, j)`` in the local normal-binormal
+plane:
 
+- 1D mode(``is_2d=False``, default): point-like linear spring-dashpot
+  coupling with translational stiffness and damping ``(k_n, c_n, k_b, c_b)``;
+  all 2D parameters are forced to their neutral defaults.
+- 2D mode (``is_2d=True``): extends the coupling with finite spacer
+  ``width``, angular restoring stiffnesses ``(j_b, j_t)``, rest offsets
+  ``(delta_n, delta_b)``, and reference length ``l0``.
+
+All edges belonging to a given :class:`Spacer` must share the same ``is_2d``
+flag and ``width``. The :func:`twin_spacer` helper builds the common
+two-sub-conductor case (single edge between cables ``0`` and ``1``).
+"""
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Tuple

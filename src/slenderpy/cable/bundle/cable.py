@@ -112,9 +112,6 @@ class Cable:
 
 
 
-
-    ######## AJOUTER MASSE ENTRETOISE ????? ################
-
     def static_shape(self, s: floatArray) -> floatArray:
         """Catenary rest shape at curvilinear span abscissae ``s`` in [0, 1].
 
@@ -134,90 +131,3 @@ class Cable:
         x = s * self.length
         return catenary.shape(x, self.length, self.tension, self.h, self.mass, g=self.g)
 
-
-
-
-
-
-
-    def solve(
-        self,
-        parameters: "simulation.Parameters",
-        force: Optional[Callable] = None,
-        zt: float = 0.0,
-        un0: Optional[floatArray] = None,
-        ub0: Optional[floatArray] = None,
-        vn0: Optional[floatArray] = None,
-        vb0: Optional[floatArray] = None,
-    ) -> "simulation.Results":
-        """Run a single-conductor dynamic simulation.
-
-        Internally builds a degenerate :class:`Bundle` with this cable as
-        the only sub-conductor and no spacers, then delegates to its
-        ``solve`` method. Provided as a convenience so that single-cable
-        users do not need to construct a bundle by hand; the legacy
-        :func:`slenderpy.cable.solve` remains the canonical legacy API.
-
-        Parameters
-        ----------
-        parameters : slenderpy.simulation.Parameters
-            Simulation parameters (time stepping, output grid).
-        force : callable, optional
-            External force callback with the same signature as the legacy
-            cable solver: ``force(s, t, un, ub, vn, vb) -> (fn, fb)`` where
-            ``s`` is the spatial grid in [0, 1] and the returned arrays
-            have the same shape as ``s``. Default: zero force.
-        zt : float, optional
-            Modal viscous damping ratio. Default 0.
-        un0, ub0, vn0, vb0 : numpy.ndarray, optional
-            Initial conditions for normal/binormal displacements and
-            velocities. Default: zero (cable at rest at the static
-            catenary equilibrium).
-
-        Returns
-        -------
-        slenderpy.simulation.Results
-            Results object with per-cable displacement and force traces.
-        """
-        from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
-
-        ic: Optional[InitialConditions]
-        if un0 is None and ub0 is None and vn0 is None and vb0 is None:
-            ic = None
-        else:
-            ic = InitialConditions(
-                un=None if un0 is None else [un0],
-                ub=None if ub0 is None else [ub0],
-                vn=None if vn0 is None else [vn0],
-                vb=None if vb0 is None else [vb0],
-            )
-
-        bundle = Bundle(cables=[self], spacers=[])
-        return bundle.solve(
-            parameters=parameters,
-            force=_wrap_single_force(force) if force is not None else None,
-            zt=zt,
-            initial_conditions=ic,
-        )
-
-
-def _wrap_single_force(force: Callable) -> Callable:
-    """Adapt a single-cable force callback to the bundle force signature.
-
-    The bundle force callback takes per-cable state lists and returns
-    per-cable force tuples; for the single-cable case we wrap a scalar
-    callback so users don't need to think about lists.
-    """
-
-    def wrapped(
-        s: floatArray,
-        t: float,
-        un_list: list,
-        ub_list: list,
-        vn_list: list,
-        vb_list: list,
-    ) -> Tuple[list, list]:
-        fn, fb = force(s, t, un_list[0], ub_list[0], vn_list[0], vb_list[0])
-        return [fn], [fb]
-
-    return wrapped

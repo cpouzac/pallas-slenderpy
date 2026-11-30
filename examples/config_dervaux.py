@@ -30,10 +30,12 @@ def _aster570():
 
 def run() -> None:
     cable = _aster570()
+    geometry = [(0.0, 0.0), (0.4, 0.0)]
     bundle = Bundle(
         cables=[cable, cable],
         spacers=[twin_spacer(s=1./2, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0,
                              is_2d = True, delta_n=0.0, delta_b=0.0, j_b=200, j_t=200, width=0.0325, l0 = 0.4)],
+        geometry=geometry,
     )
 
     ns = 81
@@ -75,7 +77,6 @@ def run() -> None:
         gravity = False,
         g= 9.81)
 
-    geometry = [(0.0, 0.0), (0.4, 0.0)]
 
     my_wind = ConstantWind(speed=0.0)
 
@@ -125,9 +126,8 @@ def run() -> None:
         z1 = un0[:, i_los]
         z2 = un1[:, i_los]
 
-        i_grid = int(np.argmin(np.abs(s_grid[1:-1] - s_pos))) + 1
-        force1 = FN[:, 0, i_grid]
-        force2 = FN[:, 1, i_grid]
+        force1 = res.data["fn_0"].values[:, idx_los]
+        force2 = res.data["fn_1"].values[:, idx_los]
 
         ax_d = axes_disp[idx]
         ax_d.plot(t_axis, z1, label=f"Normal displacement at {pos} (cable 1)")

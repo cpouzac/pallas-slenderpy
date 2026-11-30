@@ -32,67 +32,10 @@ from slenderpy import simulation
 from slenderpy.cable.bundle.cable import Cable
 from slenderpy.cable.bundle.spacer import Spacer
 
+from slenderpy.force.core import Force, ForceSum
 
 
 
-
-def plot_mesh_adaptation(ds_old: np.ndarray, ds_new: np.ndarray, x_center: float, w_nd: float, case_name: str):
-    """
-    Mesh verification: spacer geometry plot
-    """
-    nodes_old = np.concatenate(([0.0], np.cumsum(ds_old)))
-    nodes_new = np.concatenate(([0.0], np.cumsum(ds_new)))
-    
-    fig, ax = plt.subplots(figsize=(12, 3))
-    
-    # Nodes
-    ax.plot(nodes_old, np.ones_like(nodes_old), 'bo-', label='Maillage initial', alpha=0.5, clip_on=False)
-    ax.plot(nodes_new, np.zeros_like(nodes_new), 'ro-', label='Maillage modifié', alpha=0.8, clip_on=False)
-    
-    x_left = x_center - w_nd / 2.0
-    x_right = x_center + w_nd / 2.0
-    
-    # Spacer
-    rect_old = patches.Rectangle((x_left, 0.8), w_nd, 0.4, linewidth=1, edgecolor='g', facecolor='g', alpha=0.2, label='Entretoise (position cible)')
-    rect_new = patches.Rectangle((x_left, -0.2), w_nd, 0.4, linewidth=1, edgecolor='g', facecolor='g', alpha=0.2)
-    ax.add_patch(rect_old)
-    ax.add_patch(rect_new)
-    
-    ax.set_yticks([0, 1])
-    ax.set_yticklabels(['Nouveau ds\n(Adapté)', 'Ancien ds\n(Uniforme)'])
-    ax.set_xlabel("Position adimensionnée 's' le long du câble")
-    ax.set_title(f"Vérification du maillage : {case_name}")
-
-    # Neighbour nodes
-    left_nodes_old = nodes_old[nodes_old < x_left]
-    n_left_old = left_nodes_old[-1] if len(left_nodes_old) > 0 else 0.0
-    
-    left_nodes_new = nodes_new[nodes_new < x_left]
-    n_left_new = left_nodes_new[-1] if len(left_nodes_new) > 0 else 0.0
- 
-    right_nodes_old = nodes_old[nodes_old > x_right]
-    n_right_old = right_nodes_old[0] if len(right_nodes_old) > 0 else 1.0
-    
-    right_nodes_new = nodes_new[nodes_new > x_right]
-    n_right_new = right_nodes_new[0] if len(right_nodes_new) > 0 else 1.0
-    
-
-    x_min_plot = min(n_left_old, n_left_new)
-    x_max_plot = max(n_right_old, n_right_new)
-    
-
-    span = x_max_plot - x_min_plot
-    if span <= 0: 
-        span = w_nd
-        
-    ax.set_xlim(max(0.0, x_min_plot - 0.05 * span), min(1.0, x_max_plot + 0.05 * span))
-    ax.set_ylim(-0.5, 1.5)
-    
-    ax.legend(loc='upper right', fontsize=8)
-    ax.grid(True, axis='x', linestyle='--', alpha=0.5)
-    
-    plt.tight_layout()
-    plt.show()
 
 
 
@@ -134,11 +77,15 @@ class Bundle:
     spacers : list of Spacer
         Spacer descriptors. May be empty (degenerate bundle = independent
         cables).
+    geometry : list of (float, float), optional
+        Rest position offsets (y, z) in meters for every sub-conductor
+        Defaults is (0.0, 0.0) for every cable.
     is_2d: boolean
         Inicates if the bundle spacers are 2D or not.
     """
 
-    def __init__(self, cables: List[Cable], spacers: List[Spacer]) -> None:
+    def __init__(self, cables: List[Cable], spacers: List[Spacer], 
+                geometry: List[Tuple[float, float]] | None = None,) -> None:
         if len(cables) < 1:
             raise ValueError("Bundle needs at least one cable")
         L0 = cables[0].length
@@ -160,6 +107,12 @@ class Bundle:
                     )
         self.cables = list(cables)
         self.spacers = list(spacers)
+        if geometry is None:
+            self.geometry = [(0.0, 0.0) for _ in cables]
+        else:
+            if len(geometry) != len(cables) or any(len(pt) != 2 for pt in geometry):
+                raise ValueError(f"geometry must be a list of {len(cables)} (y, z) pairs")
+            self.geometry = [(float(y), float(z)) for y, z in geometry]
         self.is_2d = False
 
         if spacers:  
@@ -168,32 +121,40 @@ class Bundle:
                 raise ValueError("All Spacers within a Bundle must have the same dimension (= same is_2d value)")
             self.is_2d = spacer_2d_flags[0]
 
-
-
     @property
     def n_cables(self) -> int:
         return len(self.cables)
 
+
+
+
+
     def solve(
-        self, is_uniform, spacer_data, ds, ns,
+        self, spacer_data, ds, ns,
         parameters: simulation.Parameters,
         force: Optional[Callable] = None,
         zt: float = 0.0,
-        initial_conditions: Optional[InitialConditions] = None
-    ) -> simulation.Results:
+        initial_conditions: Optional[InitialConditions] = None) -> simulation.Results:
         """Run the dynamic simulation.
 
         Parameters
         ----------
+        spacer_data : sequence
+            Pre-processed spacer descriptors aligned on the spatial grid.
+        ds : numpy.ndarray
+            Normalized curvilinear grid spacings along the span (length ``ns - 1``).
+        ns : int
+            Number of spatial grid nodes.
         parameters : slenderpy.simulation.Parameters
             Simulation parameters.
-        force : callable, optional
-            Bundle force callback with signature
-            ``force(s, t, un_list, ub_list, vn_list, vb_list) -> (fn_list, fb_list)``
-            where each ``*_list`` is a list of length ``n_cables`` of
-            length-``ns`` arrays. Returned ``fn_list`` and ``fb_list``
-            contain force per unit length (N/m) for each sub-conductor.
-            Default: zero force.
+        force : Force, callable, or sequence of callables, optional
+            External force(s) following the ``slenderpy.force`` signature
+            ``force(x, t, y, z, vy, vz) -> (fy, fz)``, where ``x`` has shape
+            ``(ns,)`` (m), ``t`` is time (s), and ``y, z, vy, vz`` are 2D
+            global state arrays of shape ``(n_cables, ns)`` (m and m/s).
+            Returns force per unit length ``(fy, fz)`` (N/m), broadcastable
+            to ``(n_cables, ns)``. Accepts a single force (including sums
+            built with ``+``) or a tuple/list of forces. Default: zero force.
         zt : float, optional
             Modal viscous damping ratio, applied uniformly to all
             sub-conductors. Default 0.
@@ -204,8 +165,16 @@ class Bundle:
         -------
         slenderpy.simulation.Results
             Results object with per-sub-conductor displacement and axial
-            force traces named ``ut_i``, ``un_i``, ``ub_i``, ``ef_i``.
+            force traces named ut_i, un_i, ub_i, ef_i.
+            Additional metadata are stored in res.data.attrs:
+
+            - ds : normalized curvilinear grid spacings, shape (ns - 1,).
+            - FN : applied nodal forces in the normal direction (N) at
+              output steps, shape (n_out, n_cables, ns).
+            - FB : applied nodal forces in the binormal direction (N) at
+              output steps, shape (n_out, n_cables, ns).
         """
+
         nc = self.n_cables
         L = self.cables[0].length
         m = self.cables[0].mass
@@ -251,24 +220,23 @@ class Bundle:
         s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
 
         
-
-        # Output container. Per-cable variable names so simulation.multiplot
-        # superimposes sub-conductors at each output location.
         lov: List[str] = []
-        for v in _VARS:
+        for v in (*_VARS, "fn", "fb"):
             for i in range(nc):
                 lov.append(f"{v}_{i}")
+        force_lov = [f"fn_{i}" for i in range(nc)] + [f"fb_{i}" for i in range(nc)]
         lov_dims = tuple([2] * len(lov))
         res = simulation.Results(
             lot=parameters.time_vector_output().tolist(),
             lov=lov,
             lov_dims=lov_dims,
-            los=parameters.los,
-        )
+            los=parameters.los,)
+
+        res.data.attrs["ds"] = np.asarray(ds, dtype=float)
         self._record(res, 0, s, ds, C, vt2, un, ub)
 
         if force is None:
-            force = _zero_bundle_force
+            force_tuple: Tuple[Callable, ...] = ()
 
         res.start_timer()
         pb = _spb.generate(parameters.pp, parameters.nt, desc=__name__)
@@ -291,8 +259,8 @@ class Bundle:
                 b[i] = vt2[i] + vl2[i] * e_vals[i]
 
             # User force, evaluated at current state at both t and t+dt.
-            fn1, fn2, fb1, fb2 = _eval_force(
-                force, s, t, dt, un, ub, vn, vb, tAd, L, uAd, m, g)
+            fn1, fn2, fb1, fb2 = _eval_force(force, s, t, dt, un, ub, 
+                                 vn, vb, tAd, L, uAd, m, g, self.geometry)
 
             Rvn = np.empty((nc, n))
             Rvb = np.empty((nc, n))
@@ -301,9 +269,7 @@ class Bundle:
                     (dt * b[i]) * (A_csr @ (un[i, 1:-1] + 0.5 * ht * vn[i, 1:-1]))
                     + (1.0 + z[i]) * vn[i, 1:-1]
                     + ht * (fn1[i, 1:-1] + fn2[i, 1:-1])
-                    # Gravity-coupled restoring term (Lee's formulation,
-                    # legacy cable.py:638-642); absent from the binormal
-                    # direction by symmetry of the catenary.
+                    # Gravity-coupled restoring term 
                     + dt * vl2[i] / vt2[i] * e_vals[i]
                 )
                 Rvb[i, :] = (
@@ -353,14 +319,13 @@ class Bundle:
                 vb[i, 1:-1] = vbb_i
 
             t += dt
-            # Force à t = t0 (utile si force non nulle dès t0, ex. vent ou cosinus)
             if k == 0:
                 FN[0, :, :] = fn1 * to_newtons[None, :]
                 FB[0, :, :] = fb1 * to_newtons[None, :]
 
             if (k + 1) % parameters.rr == 0:
                 k_out = (k // parameters.rr) + 1
-                self._record(res, (k // parameters.rr) + 1, s, ds, C, vt2, un, ub)
+                self._record(res, k_out + 1, s, ds, C, vt2, un, ub)
                 FN[k_out, :, :] = fn2 * to_newtons[None, :]
                 FB[k_out, :, :] = fb2 * to_newtons[None, :]
                 pb.update(parameters.rr)
@@ -376,8 +341,12 @@ class Bundle:
             for v in ("ut", "un", "ub"):
                 res.data[f"{v}_{i}"] *= L
             res.data[f"ef_{i}"] *= self.cables[i].EA
+        
+        res.data.attrs["ds"] = np.asarray(ds, dtype=float)
+        res.data.attrs["FN"] = FN
+        res.data.attrs["FB"] = FB
 
-        return res, ds, FN, FB
+        return res
 
     def _prepare_spacers(
         self, ds: np.ndarray, L: float, m: float, g: float, tAd: float, is_uniform: bool
@@ -557,7 +526,7 @@ class Bundle:
                     "edges": edges_nd
                 })
             
-        return data, new_ds, ns
+        return data
 
     @staticmethod
     def _record(
@@ -597,19 +566,6 @@ def _fill_initial(
             target[i, :] = np.asarray(arr, dtype=float) * scale
 
 
-def _zero_bundle_force(
-    s: np.ndarray,
-    t: float,
-    un_list,
-    ub_list,
-    vn_list,
-    vb_list,
-) -> Tuple[list, list]:
-    nc = len(un_list)
-    fn = [np.zeros_like(s) for _ in range(nc)]
-    fb = [np.zeros_like(s) for _ in range(nc)]
-    return fn, fb
-
 
 def _eval_force(
     force_tuple: Tuple[Callable, ...],
@@ -625,33 +581,32 @@ def _eval_force(
     uAd: float,
     m: float,
     g: float,
+    geometry: List[Tuple[float, float]],
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Both calls pass the current state; only the time argument differs.
 
     This matches the legacy single-cable semantics and is what makes
     the user force explicit while the cable operator stays implicit.
     """
-    nc = un.shape[0]
-    un_list = [un[i, :] * L for i in range(nc)]
-    ub_list = [ub[i, :] * L for i in range(nc)]
-    vn_list = [vn[i, :] * uAd for i in range(nc)]
-    vb_list = [vb[i, :] * uAd for i in range(nc)]
+    geom = np.asarray(geometry, dtype=float)
+    y = ub * L + geom[:, 0:1]   
+    z = un * L + geom[:, 1:2]
+    vy = vb * uAd
+    vz = vn * uAd
     t_dim = t * tAd
     tp_dim = (t + dt) * tAd
-    fn1, fb1 = np.zeros((nc, un.shape[1])), np.zeros((nc, ub.shape[1]))
-    fn2, fb2 = np.zeros((nc, un.shape[1])), np.zeros((nc, ub.shape[1]))
-    for force in force_tuple:
-        dfn, dfb = force(s, t_dim, un_list, ub_list, vn_list, vb_list)
-        fn1 += dfn
-        fb1 += dfb
-        dfn2, dfb2 = force(s, tp_dim, un_list, ub_list, vn_list, vb_list)
-        fn2 += dfn2
-        fb2 += dfb2
+
+    total_forces = ForceSum(force_tuple)
+    fb1, fn1 = total_forces(s*L, t_dim, y, z, vy, vz)
+    fb2, fn2 = total_forces(s*L, tp_dim, y, z, vy, vz)
+
     scale = 1.0 / (m * g)
-    fn1_arr = np.stack([np.asarray(x, dtype=float) * scale for x in fn1])
-    fn2_arr = np.stack([np.asarray(x, dtype=float) * scale for x in fn2])
-    fb1_arr = np.stack([np.asarray(x, dtype=float) * scale for x in fb1])
-    fb2_arr = np.stack([np.asarray(x, dtype=float) * scale for x in fb2])
+    shape = un.shape
+    fn1_arr = np.broadcast_to(np.asarray(fn1, dtype=float) * scale, shape).copy()
+    fn2_arr = np.broadcast_to(np.asarray(fn2, dtype=float) * scale, shape).copy()
+    fb1_arr = np.broadcast_to(np.asarray(fb1, dtype=float) * scale, shape).copy()
+    fb2_arr = np.broadcast_to(np.asarray(fb2, dtype=float) * scale, shape).copy()
+
     return fn1_arr, fn2_arr, fb1_arr, fb2_arr
 
 
