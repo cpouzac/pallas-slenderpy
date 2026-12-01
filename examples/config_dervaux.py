@@ -1,3 +1,12 @@
+
+"""
+Twin-conductor bundle with a twin spacer.
+
+Two bundled sub-conductors divided into two sub-spans by a single twin spacer.
+This case study reproduces a Dervaux vibration test.
+"""
+
+
 import matplotlib.pyplot as plt
 import numpy as np
 from scipy import signal
@@ -8,8 +17,8 @@ from slenderpy.wake import aero_force_bundle
 from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
 from slenderpy.cable.bundle.cable import Cable
 from slenderpy.cable.bundle.spacer import twin_spacer, Spacer, SpacerEdge
-from slenderpy.legacy.force import Excitation_bundle
 from slenderpy.cable.frequency import _ip_frequencies, _op_frequencies
+from slenderpy.force.core import AeroForceBundle, PointExcitation, Gravity
 
 
 def _aster570():
@@ -49,14 +58,14 @@ def run() -> None:
     tAd = float(np.sqrt(L / g))
     uAd = L / tAd
 
-    spacer_data, ds, ns = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
+    spacer_data, ns, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
     
     los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
 
     params = simulation.Parameters(
         ns=ns,
         t0=0.0,
-        tf=35.0,
+        tf=50.0,
         dt=2.0e-3,
         dr=2.0e-2,
         los=los,
@@ -65,31 +74,20 @@ def run() -> None:
 
     ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
 
-    force_motor = Excitation_bundle(f = 5.0,
-        a = 2.0,
-        s = 1./L,
+    force_motor = PointExcitation(frequency = 5.0,
+        amplitude = 80.0,
+        position = 1./L,
+        t_start = 0.0,
+        t_end = 50.0,
         nc = 2,
         c = 0,
-        m = m,
-        L = L,
-        t0 = 0.0,
-        tf = 2.0,
-        gravity = False,
-        g= 9.81)
-
+        L = L,)
+    
 
     my_wind = ConstantWind(speed=0.0)
 
-    force_callback = aero_force_bundle(
-    bundle_geometry = geometry, 
-    diameter=0.0254, 
-    wind=my_wind,         
-    aero_model="price",     
-    air_density=1.204
-)
 
-
-    res, _, FN, FB = bundle.solve(is_uniform, spacer_data, ds, ns, params, force=(force_motor, force_callback), zt=0.0, initial_conditions=ic)
+    res = bundle.solve(spacer_data, ds, ns, params, force=(force_motor,), zt=0.0, initial_conditions=ic)
 
     t_axis = np.asarray(res.lot())
     los_arr = np.asarray(res.los())
@@ -109,7 +107,7 @@ def run() -> None:
     zeros_state = [np.zeros_like(s_grid), np.zeros_like(s_grid)]
   
     
-
+    print("ds = ", ds)
     results_dir = "results"
     os.makedirs(results_dir, exist_ok=True)
 
@@ -121,13 +119,17 @@ def run() -> None:
     axes_disp = np.atleast_1d(axes_disp)
     axes_force = np.atleast_1d(axes_force)
 
+    FN = res.data.attrs["FN"]
+
+
     for idx, (s_pos, pos) in enumerate(zip(target_s, positions)):
         i_los = int(np.argmin(np.abs(los_arr - s_pos)))
         z1 = un0[:, i_los]
         z2 = un1[:, i_los]
 
-        force1 = res.data["fn_0"].values[:, idx_los]
-        force2 = res.data["fn_1"].values[:, idx_los]
+        i_grid = int(np.argmin(np.abs(s_grid[1:-1] - s_pos)))
+        force1 = FN[:, 0, i_grid]
+        force2 = FN[:, 1, i_grid]
 
         ax_d = axes_disp[idx]
         ax_d.plot(t_axis, z1, label=f"Normal displacement at {pos} (cable 1)")

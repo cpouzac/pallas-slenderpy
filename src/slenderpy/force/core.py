@@ -29,10 +29,10 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from slenderpy._constant import *
+from slenderpy import _constant as _cst
 from slenderpy.components import _check_positive
 
-
+_GRAVITY = _cst._GRAVITY
 
 def _check_finite(name: str, value: float) -> None:
     """Raise ValueError if value is not finite."""
@@ -219,7 +219,7 @@ class Gravity(Force):
         if self.nc is None:
             return np.zeros_like(x), np.full_like(x, -_GRAVITY * self.mass)
 
-        res = np.full((nc, x.size), -_GRAVITY * self.mass, dtype=float)
+        res = np.full((self.nc, x.size), -_GRAVITY * self.mass, dtype=float)
         return np.zeros_like(res), res
 
 
@@ -265,6 +265,7 @@ class PointExcitation(Force):
     t_end: float = math.inf
     nc: int | None = None
     c: int = 0
+    L: float | None = None
 
 
     def __post_init__(self) -> None:
@@ -291,9 +292,12 @@ class PointExcitation(Force):
         if self.t_start <= t <= self.t_end:
             node = int(np.argmin(np.abs(x - self.position)))
             node = min(max(node, 1), x.size - 2)
-            width = 0.5 * (x[node + 1] - x[node - 1])
             phase = 2.0 * np.pi * self.frequency * (t - self.t_start)
-            fz[node] = self.amplitude * np.sin(phase) / width
+            if self.L is None:
+                width = 0.5 * (x[node + 1] - x[node - 1])
+                fz[node] = self.amplitude * np.sin(phase) / width
+            else:
+                fz[node] = self.amplitude * np.sin(phase) / self.L
         
         if self.nc is None:
             return np.zeros_like(x), fz
@@ -394,79 +398,88 @@ class AeroForceBundle(Force):
         """
         y = np.asarray(y_over_d, dtype=float)
         z = np.asarray(z_over_d, dtype=float)
-        cd = _WU_CD_A * (1.0 - np.exp(-_WU_CD_a * z * z - _WU_CD_b * (y - _WU_CD_c)))
-        cl = _WU_CL_A * z * np.exp(
-            -_WU_CL_a * (z - _WU_CL_b) * (z + _WU_CL_b) - _WU_CL_c * y)
+        cd = _cst._WU_CD_A * (
+            1.0 - np.exp(-_cst._WU_CD_a * z * z - _cst._WU_CD_b * (y - _cst._WU_CD_c))
+        )
+        cl = _cst._WU_CL_A * z * np.exp(
+            -_cst._WU_CL_a * (z - _cst._WU_CL_b) * (z + _cst._WU_CL_b) - _cst._WU_CL_c * y
+        )
         return cd, cl
 
     @staticmethod
-    def price_coefs(y_over_d: np.ndarray, z_over_d: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-        """Drag and lift coefficients based on Price (1975)"""
+    def price_coefs(
+        y_over_d: np.ndarray, z_over_d: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray]:
+        """Drag and lift coefficients based on Price (1975)."""
         y, z = y_over_d, z_over_d
-        
+
         # Drag
-        a0 = _b01 + _b02 * y + _b03 * (y**2)
-        a2 = _b21 + _b22 * y + _b23 * (y**2)
-        a4 = _b41 + _b42 * y + _b43 * (y**2)
-        a6 = _b61 + _b62 * y + _b63 * (y**2)
-        a8 = _b81 + _b82 * y + _b83 * (y**2)
-        a10 = _b101 + _b102 * y + _b103 * (y**2)
+        a0 = _cst._b01 + _cst._b02 * y + _cst._b03 * (y**2)
+        a2 = _cst._b21 + _cst._b22 * y + _cst._b23 * (y**2)
+        a4 = _cst._b41 + _cst._b42 * y + _cst._b43 * (y**2)
+        a6 = _cst._b61 + _cst._b62 * y + _cst._b63 * (y**2)
+        a8 = _cst._b81 + _cst._b82 * y + _cst._b83 * (y**2)
+        a10 = _cst._b101 + _cst._b102 * y + _cst._b103 * (y**2)
         cd = a10 * (z**10) + a8 * (z**8) + a6 * (z**6) + a4 * (z**4) + a2 * (z**2) + a0
         cd = np.where(np.abs(z) > 4, 1.2, cd)
 
         # Lift
-        a1 = _q11 + _q12 * y + _q13 * (y**2)
-        a3 = _q31 + _q32 * y + _q33 * (y**2)
-        a5 = _q51 + _q52 * y + _q53 * (y**2)
-        a7 = _q71 + _q72 * y + _q73 * (y**2)
-        a9 = _q91 + _q92 * y + _q93 * (y**2)
+        a1 = _cst._q11 + _cst._q12 * y + _cst._q13 * (y**2)
+        a3 = _cst._q31 + _cst._q32 * y + _cst._q33 * (y**2)
+        a5 = _cst._q51 + _cst._q52 * y + _cst._q53 * (y**2)
+        a7 = _cst._q71 + _cst._q72 * y + _cst._q73 * (y**2)
+        a9 = _cst._q91 + _cst._q92 * y + _cst._q93 * (y**2)
         cl = a1 * z + a3 * (z**3) + a5 * (z**5) + a7 * (z**7) + a9 * (z**9)
         cl = np.where(np.abs(z) > 4, 0.0, cl)
 
         return cd, cl
 
-
     @staticmethod
     def diana_coefs(
         y_over_d: Union[float, np.ndarray],
-        z_over_d: Union[float, np.ndarray],) -> Tuple[np.ndarray, np.ndarray]:
+        z_over_d: Union[float, np.ndarray],
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """Drag and lift coefficients based on Diana (1972)."""
         xi = np.asarray(y_over_d, dtype=float)
         z = np.asarray(z_over_d, dtype=float)
         eta = np.abs(z)
 
         # Drag
-        poly_xi_d = _DIANA_CD_XI0 + _DIANA_CD_XI1 * xi + _DIANA_CD_XI2 * xi**2
+        poly_xi_d = _cst._DIANA_CD_XI0 + _cst._DIANA_CD_XI1 * xi + _cst._DIANA_CD_XI2 * xi**2
         poly_eta_d = (
-            _DIANA_CD_ETA0
-            + _DIANA_CD_ETA2 * eta**2
-            + _DIANA_CD_ETA3 * eta**3
-            + _DIANA_CD_ETA4 * eta**4)
-        case1_d = _DIANA_CD_0 - _DIANA_CD_K1 * poly_xi_d * poly_eta_d
-        case2_d = _DIANA_CD_0 - _DIANA_CD_K2 * poly_eta_d
+            _cst._DIANA_CD_ETA0
+            + _cst._DIANA_CD_ETA2 * eta**2
+            + _cst._DIANA_CD_ETA3 * eta**3
+            + _cst._DIANA_CD_ETA4 * eta**4
+        )
+        case1_d = _cst._DIANA_CD_0 - _cst._DIANA_CD_K1 * poly_xi_d * poly_eta_d
+        case2_d = _cst._DIANA_CD_0 - _cst._DIANA_CD_K2 * poly_eta_d
         cd = np.where(
-            (eta < _DIANA_CD_ETA_MAX) & (np.abs(xi) < _DIANA_CD_XI_SPLIT),
+            (eta < _cst._DIANA_CD_ETA_MAX) & (np.abs(xi) < _cst._DIANA_CD_XI_SPLIT),
             case1_d,
-            np.where((eta < _DIANA_CD_ETA_MAX) & (np.abs(xi) >= _DIANA_CD_XI_SPLIT),
+            np.where(
+                (eta < _cst._DIANA_CD_ETA_MAX) & (np.abs(xi) >= _cst._DIANA_CD_XI_SPLIT),
                 case2_d,
-                _DIANA_CD_0,),)
+                _cst._DIANA_CD_0,
+            ),
+        )
 
         # Lift
-        poly_xi_l = _DIANA_CL_XI0 + _DIANA_CL_XI1 * xi + _DIANA_CL_XI2 * xi**2
+        poly_xi_l = _cst._DIANA_CL_XI0 + _cst._DIANA_CL_XI1 * xi + _cst._DIANA_CL_XI2 * xi**2
         poly_eta_l = (
-            _DIANA_CL_ETA2 * eta**2
-            + _DIANA_CL_ETA3 * eta**3
-            + _DIANA_CL_ETA4 * eta**4
-            + _DIANA_CL_ETA5 * eta**5
+            _cst._DIANA_CL_ETA2 * eta**2
+            + _cst._DIANA_CL_ETA3 * eta**3
+            + _cst._DIANA_CL_ETA4 * eta**4
+            + _cst._DIANA_CL_ETA5 * eta**5
         )
         sign_z = np.sign(z)
         case1_l = poly_xi_l * poly_eta_l * sign_z
-        case2_l = _DIANA_CL_K2 * poly_eta_l * sign_z
+        case2_l = _cst._DIANA_CL_K2 * poly_eta_l * sign_z
         cl = np.where(
-            (eta < _DIANA_CL_ETA_MAX) & (xi < _DIANA_CL_XI_SPLIT),
+            (eta < _cst._DIANA_CL_ETA_MAX) & (xi < _cst._DIANA_CL_XI_SPLIT),
             case1_l,
             np.where(
-                (eta < _DIANA_CL_ETA_MAX) & (xi >= _DIANA_CL_XI_SPLIT),
+                (eta < _cst._DIANA_CL_ETA_MAX) & (xi >= _cst._DIANA_CL_XI_SPLIT),
                 case2_l,
                 0.0,
             ),

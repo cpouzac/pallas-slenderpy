@@ -1,6 +1,12 @@
+"""
+
+Spatial end temporal convergence studies.
+
+"""
+
+
 import matplotlib.pyplot as plt
 import numpy as np
-
 from slenderpy import simulation
 from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
 from slenderpy.cable.bundle.cable import Cable
@@ -12,10 +18,14 @@ def _aster570():
         mass=1.57,
         diameter=0.031,
         EA=3.76e07,
-        length=240.0,
+        spanlength=240.0,
         tension=3.7e04,
         h=0.0,
     )
+
+
+
+
 
 #########
 # SPATIAL CONVERGENCE STUDY
@@ -23,28 +33,26 @@ def _aster570():
 
 # Uniform mesh, 2D spacer: width forced to width = ds
 def run_convergence_sim_uni(ns, tf=1.0, dt=5.0e-4):
-    """
-    Displacement, boundaries included, at t=tf.
-    """
+   
     cable = _aster570()
     L = cable.length
     
     # Spacer width
-    ds_phys = L / (ns - 1)
+    ds_phys = L/(ns - 1)
     
+    geometry = [(0.0, 0.0), (0.40, 0.0)]
     bundle = Bundle(
         cables=[cable, cable],
         spacers=[twin_spacer(
             s=0.5, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0,
             is_2d=True, delta_n=0.0, delta_b=0.0,
-            j_b=200, j_t=200, width=ds_phys, l0=0.40 
-        )],
-    )
+            j_b=200, j_t=200, width=ds_phys, l0=0.40)],
+        geometry = geometry,)
 
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
 
-    # Per-cable non-dimensionalisation. All cables share L, m, g (enforced at construction), so tAd, uAd are identical
+    # Per-cable non-dimensionalisation. All cables share L, m, g 
     L = bundle.cables[0].length
     m = bundle.cables[0].mass
     g = bundle.cables[0].g
@@ -54,7 +62,7 @@ def run_convergence_sim_uni(ns, tf=1.0, dt=5.0e-4):
     is_uniform = True 
 
     # Spacer pre-processing: precompute interior-node index and non-dim coefficients per edge
-    spacer_data, ds, ns = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
+    spacer_data, ns, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
 
     los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
     
@@ -71,10 +79,12 @@ def run_convergence_sim_uni(ns, tf=1.0, dt=5.0e-4):
     
     ic = InitialConditions(un=[bump, np.zeros(ns)])
     
-    res, new_ds = bundle.solve(is_uniform, spacer_data, ds, ns, params, force=None, zt=0.0, initial_conditions=ic)
+    res = bundle.solve(spacer_data, ds, ns, params, force=None, zt=0.0, initial_conditions=ic)
 
     # Cable 1
     un1_interior = res.data["un_1"].values[-1, :]
+
+    new_ds = res.data.attrs["ds"]
     
     # Full vector
     un1_full = np.concatenate(([0.0], un1_interior, [0.0]))
@@ -129,20 +139,22 @@ def spatial_convergence_study():
     plt.tight_layout()
     plt.show()
 
-# if __name__ == "__main__":
-#     spatial_convergence_study()
+if __name__ == "__main__":
+    spatial_convergence_study()
 
 
 
 
 
 #1D uniform mesh and 2D non-uniform mesh with fixed-width 2D spacer
-def run_convergence_sim(mode, ns, tf=1.0, dt=5.0e-4, fixed_width=0.05):
+def run_convergence_sim(mode, ns, tf=10.0, dt=5.0e-4, fixed_width=0.05):
     """
     1D convergence study withe uniform mesh.
     In 2D, the width is constant, forcing a non-uniform mesh.
     """
     cable = _aster570()
+
+    geometry = [(0.0, 0.0), (0.40, 0.0)]
     
     if mode == "1D":
         spacers = [twin_spacer(s=0.5, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0,
@@ -154,14 +166,13 @@ def run_convergence_sim(mode, ns, tf=1.0, dt=5.0e-4, fixed_width=0.05):
                                j_b=200, j_t=200, width=fixed_width, l0=0.40)]
         is_uniform = False
 
-    bundle = Bundle(cables=[cable, cable], spacers=spacers)
+    bundle = Bundle(cables=[cable, cable], spacers=spacers, geometry=geometry,)
 
 
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
 
-    # Per-cable non-dimensionalisation. All cables share L, m, g (enforced
-    # at construction), so tAd, uAd are identical
+    # Per-cable non-dimensionalisation. All cables share L, m, g 
     L = bundle.cables[0].length
     m = bundle.cables[0].mass
     g = bundle.cables[0].g
@@ -169,7 +180,7 @@ def run_convergence_sim(mode, ns, tf=1.0, dt=5.0e-4, fixed_width=0.05):
     uAd = L / tAd
 
     # Spacer pre-processing: precompute interior-node index and non-dim coefficients per edge
-    spacer_data, ds, ns = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
+    spacer_data, ns, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
 
     los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
     
@@ -184,11 +195,13 @@ def run_convergence_sim(mode, ns, tf=1.0, dt=5.0e-4, fixed_width=0.05):
     bump[-1] = 0.0
     ic = InitialConditions(un=[bump, np.zeros(ns)])
     
-    res, ds = bundle.solve(is_uniform, spacer_data, ds, ns, params, force=None, zt=0.0, initial_conditions=ic)
+    res = bundle.solve(spacer_data, ds, ns, params, force=None, zt=0.0, initial_conditions=ic)
 
     # Cable 1 last time step
     un1_interior = res.data["un_1"].values[-1, :]
     un1_full = np.concatenate(([0.0], un1_interior, [0.0]))
+
+    ds = res.data.attrs["ds"]
 
     return un1_full, ds
 
@@ -214,7 +227,6 @@ def order_of_convergence_study():
         ds = L / (ns - 1)
         ds_values.append(ds)
         step = (ns_ref - 1) // (ns - 1)
-        
         u_ref_1d_down = u_ref_1d[::step]
         x_coarse_2d = np.concatenate(([0.0], np.cumsum(ds_coarse)))
         x_ref_2d = np.concatenate(([0.0], np.cumsum(ds_ref)))
@@ -268,7 +280,7 @@ def order_of_convergence_study():
 
 
 #########
-# ETUDE DE CONVERGENCE EN TEMPS
+# TEMPORAL CONVERGENCE STUDY
 #########
 
 def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
@@ -281,6 +293,8 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
 
     cable = _aster570()
     L = cable.length
+
+    geometry = [(0.0, 0.0), (0.40, 0.0)]
     
     if mode == "1D":
         spacers = [twin_spacer(s=0.5, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0,
@@ -297,8 +311,12 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
                                j_b=200, j_t=200, width=fixed_width, l0=0.40)]
         is_uniform = True
 
-    bundle = Bundle(cables=[cable, cable], spacers=spacers)
+    bundle = Bundle(cables=[cable, cable], spacers=spacers, geometry = geometry, )
 
+
+
+    """
+    Tests with different configurations
 
     # cable0 = _aster570()
     # cable1 = _aster570()
@@ -403,6 +421,8 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
     #     spacers=[spacer0, spacer1, spacer2, spacer3],
     # )
 
+    """
+
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
 
@@ -410,7 +430,8 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
     g = bundle.cables[0].g
     tAd = float(np.sqrt(L / g))
 
-    spacer_data, ds, ns_out = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
+    spacer_data, ns_out, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
+    
     los = np.linspace(0.0, 1.0, ns_out)[1:-1].tolist()
     
     params = simulation.Parameters(
@@ -424,7 +445,9 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
     bump[-1] = 0.0
     ic = InitialConditions(un=[bump, np.zeros(ns_out)])
     
-    res, ds_final = bundle.solve(is_uniform, spacer_data, ds, ns_out, params, force=None, zt=0.0, initial_conditions=ic)
+    res = bundle.solve(spacer_data, ds, ns_out, params, force=None, zt=0.0, initial_conditions=ic)
+
+    ds_final = res.data.attrs["ds"]
 
     un1_interior = res.data["un_1"].values[-1, :]
     un1_full = np.concatenate(([0.0], un1_interior, [0.0]))
@@ -481,4 +504,4 @@ def time_convergence_study_multi():
 
     plt.show()
 
-time_convergence_study_multi()
+# time_convergence_study_multi()

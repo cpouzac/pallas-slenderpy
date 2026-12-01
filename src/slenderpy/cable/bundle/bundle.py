@@ -245,7 +245,7 @@ class Bundle:
         FN = np.zeros((n_out, nc, ns))
         FB = np.zeros((n_out, nc, ns))
         mids = np.concatenate(([0.0], 0.5 * (ds[:-1] + ds[1:]), [0.0]))
-        to_newtons = (m * g * L) * (mids)
+        to_newtons = (m * g * L) 
 
         for k in range(parameters.nt):
             # Per-cable strain integral and effective wave-speed b_i.
@@ -320,23 +320,20 @@ class Bundle:
 
             t += dt
             if k == 0:
-                FN[0, :, :] = fn1 * to_newtons[None, :]
-                FB[0, :, :] = fb1 * to_newtons[None, :]
+                FN[0, :, :] = fn1 * to_newtons
+                FB[0, :, :] = fb1 * to_newtons
 
             if (k + 1) % parameters.rr == 0:
                 k_out = (k // parameters.rr) + 1
-                self._record(res, k_out + 1, s, ds, C, vt2, un, ub)
-                FN[k_out, :, :] = fn2 * to_newtons[None, :]
-                FB[k_out, :, :] = fb2 * to_newtons[None, :]
+                self._record(res, k_out, s, ds, C, vt2, un, ub)
+                FN[k_out, :, :] = fn2 * to_newtons
+                FB[k_out, :, :] = fb2 * to_newtons
                 pb.update(parameters.rr)
 
         pb.close()
         res.stop_timer()
 
-        # Re-dimensionalise displacements and axial force. Time is already
-        # stored in seconds (parameters.time_vector_output() returns
-        # dimensional times in the user's units), so it does not need
-        # rescaling here.
+    
         for i in range(nc):
             for v in ("ut", "un", "ub"):
                 res.data[f"{v}_{i}"] *= L
@@ -349,184 +346,109 @@ class Bundle:
         return res
 
     def _prepare_spacers(
-        self, ds: np.ndarray, L: float, m: float, g: float, tAd: float, is_uniform: bool
-    ) -> List[dict]:
+        self,
+        ds: np.ndarray,
+        L: float,
+        m: float,
+        g: float,
+        tAd: float,
+        is_uniform: bool,
+    ) -> Tuple[List[dict], int]:
         """Resolve spacer locations to grid indices and compute non-dim
         coefficients per edge. Returned list mirrors ``self.spacers``."""
         ns = len(ds) + 1
         data = []
 
-        # 1D SPACER
-        if not self.is_2d:
-            for spacer in self.spacers:
-                # Map continuous s_k in ]0, 1[ to the nearest interior node
-                # index (0-based, in [0, n-1] where n = ns - 2). Reject ends.
-                full_idx = int(round(spacer.s * (ns - 1)))
-                interior_idx = full_idx - 1
-                if interior_idx < 0 or interior_idx >= ns - 2:
-                    raise ValueError(
-                        f"spacer at s={spacer.s} maps to a boundary node; "
-                        f"choose s strictly inside ]0, 1["
-                    )
-            
-                # Local cell width: use the larger of the two adjacent cells
-                # so the localised point load is on the order of F / (ds * L).
-                ds_local = 0.5 * (ds[full_idx - 1] + ds[full_idx])
-                ds_dim = ds_local * L
-                interior_idx_left = interior_idx
-                interior_idx_right = interior_idx
-                w_dim = spacer.width  
+        for spacer in self.spacers:
+            if not self.is_2d:
+                # 1D spacer: nearest interior node
+                full_idx_left = int(round(spacer.s * (ns - 1)))
+                full_idx_right = full_idx_left
+                ds_local = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
+                w_dim = spacer.width
                 w_nd = w_dim / L
+                new_ds = ds
 
-                edges_nd = []
-                for e in spacer.edges:
-                    K_nd_n = e.k_n / (4 * m * g * ds_local) 
-                    C_nd_n = e.c_n / (4 * m * g * ds_local * tAd) 
-                    K_nd_b = e.k_b / (4 * m * g * ds_local) 
-                    C_nd_b = e.c_b / (4 * m * g * ds_local * tAd) 
-                    J_b_nd = (e.j_b * ds_dim) / (m *g * L*e.l0**3 * w_dim * ds_local)
-                    J_t_nd = (e.j_t * ds_dim) / (m* g * L*e.l0**4 * ds_local)
-                    
-                    edges_nd.append(
-                        {
-                            "i": e.i,
-                            "j": e.j,
-                            "K_nd_n": K_nd_n,
-                            "C_nd_n": C_nd_n,
-                            "K_nd_b": K_nd_b,
-                            "C_nd_b": C_nd_b,
-                            "delta_n": e.delta_n / L,
-                            "delta_b": e.delta_b / L,
-                            "J_b_nd": J_b_nd,
-                            "J_t_nd": J_t_nd,
-                            "width_nd": w_nd,
-                        }
-                    )
-                
-                data.append({
-                    "interior_idx_left": interior_idx_left,
-                    "interior_idx_right": interior_idx_right,
-                    "edges": edges_nd
-                })
-                
-            new_ds = ds
+            elif is_uniform:
+                # 2D spacer on uniform mesh
+                w_nd = ds[0]
+                w_dim = w_nd * L
+                ds_local = w_nd
+                full_idx_left = int(spacer.s * (ns - 1))
+                full_idx_right = full_idx_left + 1
+                new_ds = ds
 
+            else:
+                # 2D spacer on irregular mesh
+                w_dim = spacer.width
+                w_nd = w_dim / L
+                ds_local = w_nd
 
-        # 2D SPACER
-        else:
-            for spacer in self.spacers:
+                x_left = spacer.s - w_nd / 2.0
+                x_right = spacer.s + w_nd / 2.0
+                coord_nodes = np.cumsum(ds)
+                idx_left = int(np.abs(coord_nodes - x_left).argmin())
+                idx_right = int(np.abs(coord_nodes - x_right).argmin())
 
-                if is_uniform:
-                    # UNIFORM MESH
-                    w_nd = ds[0]
-                    
-                    full_idx_left = int(spacer.s * (ns - 1))
-                    full_idx_right = full_idx_left + 1
-                    
-                    full_idx = full_idx_left 
-                    ds_local = w_nd 
+                if idx_left != idx_right:
+                    ds[idx_left] += x_left - coord_nodes[idx_left]
+                    ds[idx_left + 1] = w_nd
+                    ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
                     new_ds = ds
-                    
-                else:
-                    # IRREGULAR MESH 
-                    w_dim = spacer.width  
-                    w_nd = w_dim/L
-                    ds_local = w_nd
-                
-                    # Spacer edges
-                    x_center = spacer.s 
-                    x_left = x_center - w_nd / 2.0
-                    x_right = x_center + w_nd / 2.0
 
-                    # Closest mesh nodes of the spacer edges
-                    coord_nodes = np.cumsum(ds)
-                    idx_left = (np.abs(coord_nodes - x_left)).argmin()
-                    idx_right = (np.abs(coord_nodes - x_right)).argmin()
-
-                    ds_old_copy = ds.copy()
-
-                    if idx_left != idx_right:
-                        ds[idx_left] += x_left - coord_nodes[idx_left]
-                        ds[idx_left + 1] = w_nd
-                        ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
-                        new_ds = ds
-
-                        # Deleting the nodes inside the spacer
-                        if (idx_left + 1) != idx_right:
-                            n_spacer = idx_right - (idx_left + 1)
-                            ns -= n_spacer
-                            new_ds = ds[:ns-1]
-                            ds = new_ds
-
-                        # plot_mesh_adaptation(ds_old_copy, new_ds, x_center, w_nd, "Réutilisation de noeuds (idx_left != idx_right)")
-
-                    else: # Adding a node
-                        new_ds = np.zeros(ns)
-                        ns += 1
-                        new_ds[:idx_left] = ds[:idx_left]
-                        new_ds[idx_left] = ds[idx_left] + x_left - coord_nodes[idx_left]
-                        new_ds[idx_left + 1] = w_nd
-                        new_ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
-                        new_ds[idx_left + 3:] = ds[idx_left+2:]
-                    
-                        # plot_mesh_adaptation(ds_old_copy, new_ds, x_center, w_nd, "Ajout d'un noeud (idx_left == idx_right)")
-
+                    if (idx_left + 1) != idx_right:
+                        n_spacer = idx_right - (idx_left + 1)
+                        ns -= n_spacer
+                        new_ds = ds[:ns-1]
                         ds = new_ds
+                else:
+                    new_ds = np.zeros(ns)
+                    ns += 1
+                    new_ds[:idx_left] = ds[:idx_left]
+                    new_ds[idx_left] = ds[idx_left] + x_left - coord_nodes[idx_left]
+                    new_ds[idx_left + 1] = w_nd
+                    new_ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
+                    new_ds[idx_left + 3 :] = ds[idx_left + 2 :]
+                    ds = new_ds
 
-                    full_idx_left = idx_left + 1
-                    full_idx_right = idx_left + 2
-                    
-                    print(f"Adaptation maillage : ")
-                    print(f"Bords physiques visés : {x_left}m -> {x_right}m")
-                    print(f"Indices du maillage   : {full_idx_left} -> {full_idx_right}")
-                    print(f"Nouvelle longueur câble : {np.sum(ds) * L:.3f}m (Vérification)")
+                full_idx_left = idx_left + 1
+                full_idx_right = idx_left + 2
 
-                interior_idx_left = full_idx_left - 1
-                interior_idx_right = full_idx_right - 1
-                print('interior_idx_left = ', interior_idx_left, 'interior_idx_right = ', interior_idx_right)
+            interior_idx_left = full_idx_left - 1
+            interior_idx_right = full_idx_right - 1
+            if interior_idx_left < 0 or interior_idx_right >= ns - 2:
+                raise ValueError(
+                    f"Spacer at s={spacer.s} maps to or overlaps a boundary node"
+                    f"choose s strictly inside ]0, 1[."
+                )
 
-                if interior_idx_left < 0 or interior_idx_right >= ns - 2:
-                    raise ValueError(
-                        f"2D spacer at s={spacer.s} overlaps boundary nodes : move it further inside the span."
-                    )
-                
-                ds_dim = w_nd * L
-                
-                edges_nd = []
-                for e in spacer.edges:
-                    K_nd_n = e.k_n / (4 * m * g * ds_local) 
-                    C_nd_n = e.c_n / (4 * m * g * ds_local * tAd)
-                    K_nd_b = e.k_b / (4 * m * g * ds_local) 
-                    C_nd_b = e.c_b / (4 * m * g * ds_local * tAd)
-                    J_b_nd = (e.j_b * ds_dim) / (m *g * L *e.l0**3 * w_dim * ds_local)
-                    J_t_nd = (e.j_t * ds_dim) / (m* g * L*e.l0**4 * ds_local)
-                    print("Kn = ", K_nd_b )
-                    print("Jb =  ", J_b_nd)
-                    print("Jt =  ", J_t_nd)
-                    
-                    edges_nd.append(
-                        {
-                            "i": e.i,
-                            "j": e.j,
-                            "K_nd_n": K_nd_n,
-                            "C_nd_n": C_nd_n,
-                            "K_nd_b": K_nd_b,
-                            "C_nd_b": C_nd_b,
-                            "delta_n": e.delta_n / L,
-                            "delta_b": e.delta_b / L,
-                            "J_b_nd": J_b_nd,
-                            "J_t_nd": J_t_nd,
-                            "width_nd": w_nd,
-                        }
-                    )
-            
-                data.append({
+            k_scale = 4.0 * m * g * ds_local
+            c_scale = k_scale * tAd
+            edges_nd = []
+            for e in spacer.edges:
+                edges_nd.append({
+                        "i": e.i,
+                        "j": e.j,
+                        "K_nd_n": e.k_n / k_scale,
+                        "C_nd_n": e.c_n / c_scale,
+                        "K_nd_b": e.k_b / k_scale,
+                        "C_nd_b": e.c_b / c_scale,
+                        "delta_n": e.delta_n / L,
+                        "delta_b": e.delta_b / L,
+                        "J_b_nd": 0.0 if e.j_b == 0.0 else e.j_b / (m * g * e.l0**3 * w_dim),
+                        "J_t_nd": e.j_t / (m * g * e.l0**4),
+                        "width_nd": w_nd,
+                    })
+
+            data.append(
+                {
                     "interior_idx_left": interior_idx_left,
                     "interior_idx_right": interior_idx_right,
-                    "edges": edges_nd
+                    "edges": edges_nd,
                 })
-            
-        return data
+
+        return data, ns, new_ds
+
 
     @staticmethod
     def _record(
@@ -596,9 +518,13 @@ def _eval_force(
     t_dim = t * tAd
     tp_dim = (t + dt) * tAd
 
-    total_forces = ForceSum(force_tuple)
-    fb1, fn1 = total_forces(s*L, t_dim, y, z, vy, vz)
-    fb2, fn2 = total_forces(s*L, tp_dim, y, z, vy, vz)
+    if force_tuple is not None:
+        total_forces = ForceSum(force_tuple)
+        fb1, fn1 = total_forces(s*L, t_dim, y, z, vy, vz)
+        fb2, fn2 = total_forces(s*L, tp_dim, y, z, vy, vz)
+
+    else:
+        fb1, fn1, fb2, fn2 = 0.0, 0.0, 0.0, 0.0
 
     scale = 1.0 / (m * g)
     shape = un.shape
