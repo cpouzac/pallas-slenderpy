@@ -655,13 +655,7 @@ def _assemble_with_spacers(
             M_j_vb[idx_R, idx_L] += (coup_K_b - coup_J_b)
             M_j_vb[idx_R, idx_R] += (coup_K_b + coup_J_b)
 
-            # Explicit-state portion of the reaction at this node, in n
-            # and b components, on cable i (cable j is opposite).
-            # The reaction force on cable i (non-dim, per unit length, at
-            # node k_idx) is:
-            #   f_i_n^expl = -K*(un_i - un_j - dn) - 0.5*(Cd + K*ht)*(vn_i - vn_j)
-            #   f_i_b^expl = -K*(ub_i - ub_j - db) - 0.5*(Cd + K*ht)*(vb_i - vb_j)
-            # multiplied by dt to enter the v-update equation.
+     
             dun_2d = (un[i, full_L] + un[i, full_R]) - (un[j, full_L] + un[j, full_R]) - 2.0 * dn
             dvn_2d = (vn[i, full_L] + vn[i, full_R]) - (vn[j, full_L] + vn[j, full_R])
             dub_2d = (ub[i, full_L] + ub[i, full_R]) - (ub[j, full_L] + ub[j, full_R]) - 2.0 * db
@@ -670,8 +664,13 @@ def _assemble_with_spacers(
             f_i_n_trans = -K_n * dun_2d - 0.5 * (Cd_n + K_n * ht) * dvn_2d
             f_i_b_trans = -K_b * dub_2d - 0.5 * (Cd_b + K_b * ht) * dvb_2d
 
-            f_i_n_tors_L = -Jb * ((un[i, full_L] - un[i, full_R]) - (un[j, full_L] - un[j, full_R]))
-            f_i_b_tors_L = -Jt * ((ub[i, full_L] - ub[i, full_R]) - (ub[j, full_L] - ub[j, full_R]))
+            dun_tors = (un[i, full_L] - un[i, full_R]) - (un[j, full_L] - un[j, full_R])
+            dvn_tors = (vn[i, full_L] - vn[i, full_R]) - (vn[j, full_L] - vn[j, full_R])
+            dub_tors = (ub[i, full_L] - ub[i, full_R]) - (ub[j, full_L] - ub[j, full_R])
+            dvb_tors = (vb[i, full_L] - vb[i, full_R]) - (vb[j, full_L] - vb[j, full_R])
+
+            f_i_n_tors_L = -Jb * dun_tors - 0.5 * Jb * ht * dvn_tors
+            f_i_b_tors_L = -Jt * dub_tors - 0.5 * Jt * ht * dvb_tors
 
             Rvn[i, idx_L] += dt * (f_i_n_trans + f_i_n_tors_L)
             Rvn[j, idx_L] -= dt * (f_i_n_trans + f_i_n_tors_L) 

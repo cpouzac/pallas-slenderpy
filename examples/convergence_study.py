@@ -129,7 +129,7 @@ def spatial_convergence_study():
     
     ds_array = np.array(ds_values)
     ref_slope = (ds_array / ds_array[-1])**2 * errors[-1]
-    plt.loglog(ds_values, ref_slope, 'k--', label='Theoritical slope (Order 2)')
+    plt.loglog(ds_values, ref_slope, 'k--', label='Theoritical slope (order 2)')
     
     plt.xlabel('Mesh size $ds$ [m]')
     plt.ylabel('Error norm $L_2$ with reference mesh [m]')
@@ -139,8 +139,8 @@ def spatial_convergence_study():
     plt.tight_layout()
     plt.show()
 
-if __name__ == "__main__":
-    spatial_convergence_study()
+# if __name__ == "__main__":
+#     spatial_convergence_study()
 
 
 
@@ -317,109 +317,110 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
 
     """
     Tests with different configurations
-
-    # cable0 = _aster570()
-    # cable1 = _aster570()
-    # L = cable0.length
-
-    # if mode == "1D":
-    #     spacer0 = Spacer(
-    #         s=1./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = False, width = fixed_width)
-
-    #     spacer1 = Spacer(
-    #         s=2./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = False, width = fixed_width)
-
-    #     spacer2 = Spacer(
-    #         s=3./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = False, width = fixed_width)
-
-    #     spacer3 = Spacer(
-    #         s=4./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = False, width = fixed_width)
-
-    #     is_uniform = True
     
-    # elif mode == "2D":
-    #     spacer0 = Spacer(
-    #         s=1./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+    cable0 = _aster570()
+    cable1 = _aster570()
+    L = cable0.length
 
-    #     spacer1 = Spacer(
-    #         s=2./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+    if mode == "1D":
+        spacer0 = Spacer(
+            s=1./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = False, width = fixed_width)
+
+        spacer1 = Spacer(
+            s=2./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = False, width = fixed_width)
+
+        spacer2 = Spacer(
+            s=3./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = False, width = fixed_width)
+
+        spacer3 = Spacer(
+            s=4./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = False, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = False, width = fixed_width)
+
+        is_uniform = True
+    
+    elif mode == "2D":
+        spacer0 = Spacer(
+            s=1./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
+
+        spacer1 = Spacer(
+            s=2./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
         
-    #     spacer2 = Spacer(
-    #         s=3./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+        spacer2 = Spacer(
+            s=3./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     spacer3 = Spacer(
-    #         s=4./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+        spacer3 = Spacer(
+            s=4./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     is_uniform = False
+        is_uniform = False
     
-    # elif mode == "2D_uni":
-    #     spacer0 = Spacer(
-    #         s=1./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+    elif mode == "2D_uni":
+        spacer0 = Spacer(
+            s=1./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     spacer1 = Spacer(
-    #         s=2./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+        spacer1 = Spacer(
+            s=2./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     spacer2 = Spacer(
-    #         s=3./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+        spacer2 = Spacer(
+            s=3./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     spacer3 = Spacer(
-    #         s=4./5,
-    #         edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
-    #                 is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
-    #                 width = fixed_width, l0 = 0.4), ), 
-    #                 is_2d = True, width = fixed_width)
+        spacer3 = Spacer(
+            s=4./5,
+            edges=(SpacerEdge(i=0, j=1, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, 
+                    is_2d = True, delta_n = 0.0, delta_b = 0.0, j_b = 200.0, j_t = 200.0, 
+                    width = fixed_width, l0 = 0.4), ), 
+                    is_2d = True, width = fixed_width)
 
-    #     is_uniform = True
+        is_uniform = True
 
 
-    # bundle = Bundle(
-    #     cables=[cable0, cable1],
-    #     spacers=[spacer0, spacer1, spacer2, spacer3],
-    # )
+    bundle = Bundle(
+        cables=[cable0, cable1],
+        spacers=[spacer0, spacer1, spacer2, spacer3],
+        geometry = geometry,
+    )
 
     """
 
@@ -504,4 +505,4 @@ def time_convergence_study_multi():
 
     plt.show()
 
-# time_convergence_study_multi()
+time_convergence_study_multi()
