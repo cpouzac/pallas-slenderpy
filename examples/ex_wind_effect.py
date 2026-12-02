@@ -77,7 +77,7 @@ def run() -> None:
         ns=ns,
         t0=0.0,
         tf=100.0,
-        dt=0.003,
+        dt=2.e-3,
         dr=0.003,
         los=los,
         pp=False,
