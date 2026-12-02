@@ -1,18 +1,16 @@
-"""Bundle solver: N sub-conductors coupled by spacers.
+"""
+Bundle solver: nc sub-conductors coupled by 1D or 2D spacers.
 
 The bundle is integrated in time with a Newmark beta = 1/4 scheme,
-identical to the single-cable solver in
-:mod:`slenderpy.cable.dynamic.cable`, but the implicit operator is
-assembled monolithically across all sub-conductors. Spacer reactions
-enter the implicit block matrix so the scheme is unconditionally stable
-even for stiff spacers (k_perp >> 1e6 N/m).
+assembled monolithically across all sub-conductors. Linear spacer
+reactions (translational and rotational/torsional in the normal and
+binormal directions) enter the implicit block matrix, keeping the scheme
+unconditionally stable even for stiff spacers.
 
-The user-supplied external force callback is treated explicitly in state
-(evaluated at t and t+dt with the current state, then averaged). Spacer
-reactions are linear and are handled implicitly through the block matrix.
-
-Finite-difference operators come from :mod:`slenderpy.fd_utils` and the
-small non-dimensionalisation logic is implemented inline.
+External forces supplied by the user are treated explicitly in state
+(evaluated at ``t`` and ``t + dt`` using the current state, then
+averaged). Finite-difference operators are provided by
+:mod:`slenderpy.fd_utils`.
 """
 
 from __future__ import annotations
@@ -31,7 +29,7 @@ from slenderpy import fd_utils as _fdm
 from slenderpy import simulation
 from slenderpy.cable.bundle.cable import Cable
 from slenderpy.cable.bundle.spacer import Spacer
-
+from slenderpy.cable._model import _Geometry, _stretching
 from slenderpy.force.core import Force, ForceSum
 
 
@@ -46,14 +44,14 @@ _VARS = ("ut", "un", "ub", "ef")
 
 @dataclass
 class InitialConditions:
-    """Per-sub-conductor initial state for :meth:`Bundle.solve`.
+    """Per-sub-conductor initial state for :`Bundle.solve`.
 
     Each field is a list of arrays, one per sub-conductor in the same
     order as the ``cables`` argument of :class:`Bundle`. A field set to
-    ``None`` defaults the whole component to zero; an individual entry
-    set to ``None`` inside a list defaults that single sub-conductor to
-    zero. Arrays are dimensional (m for displacements, m/s for
-    velocities) and must have length ``parameters.ns``.
+    ``None`` defaults the entire component to zero, an individual entry
+    set to ``None`` inside a list defaults that sub-conductor to zero.
+    Arrays are dimensional (m for displacements, m/s for velocities) and
+    must have length ``ns`` (the spatial grid size passed to`Bundle.solve`)
     """
 
     un: Optional[List[Optional[np.ndarray]]] = None
@@ -63,7 +61,8 @@ class InitialConditions:
 
 
 class Bundle:
-    """N sub-conductors integrated jointly under spacer coupling.
+    """
+    Nc sub-conductors integrated jointly under spacer coupling.
 
     Parameters
     ----------
@@ -80,6 +79,9 @@ class Bundle:
     geometry : list of (float, float), optional
         Rest position offsets (y, z) in meters for every sub-conductor
         Defaults is (0.0, 0.0) for every cable.
+
+    Attributes
+    ----------
     is_2d: boolean
         Inicates if the bundle spacers are 2D or not.
     """
@@ -164,15 +166,19 @@ class Bundle:
         Returns
         -------
         slenderpy.simulation.Results
-            Results object with per-sub-conductor displacement and axial
-            force traces named ut_i, un_i, ub_i, ef_i.
-            Additional metadata are stored in res.data.attrs:
+            Results object containing per-sub-conductor traces named
+            ``ut_i``, ``un_i``, ``ub_i`` (displacements, m) and ``ef_i``
+            (axial force, N). Additional metadata are stored in
+            ``res.data.attrs``:
 
-            - ds : normalized curvilinear grid spacings, shape (ns - 1,).
-            - FN : applied nodal forces in the normal direction (N) at
-              output steps, shape (n_out, n_cables, ns).
-            - FB : applied nodal forces in the binormal direction (N) at
-              output steps, shape (n_out, n_cables, ns).
+            - ``ds`` : normalized curvilinear grid spacings,
+              shape ``(ns - 1,)``.
+            - ``FN`` : external normal force per unit length scaled by
+              span length ``L`` (N/m) at output steps, shape
+              ``(n_out, n_cables, ns)``.
+            - ``FB`` : external binormal force per unit length scaled by
+              span length ``L`` (N/m) at output steps, shape
+              ``(n_out, n_cables, ns)``.
         """
 
         nc = self.n_cables
@@ -186,9 +192,10 @@ class Bundle:
 
 
         n = ns - 2
-        # FD operators (shared across all cables since the grid is shared).
-        # C : (ns, ns) first-derivative operator, A : (n, n) second-derivative
-        # operator with Dirichlet zero boundary.
+        # Finite-difference operators shared across all cables:
+        # C : (ns, ns) first derivative; A : (n, n) second derivative
+        # with homogeneous Dirichlet boundary conditions
+
         C = _fdm.d1M(ds)
         A = _fdm.d2M(ds)
         A_csr = A.tocsr()
@@ -196,16 +203,17 @@ class Bundle:
         Adiag1 = A.diagonal(k=1)
         Adiagm1 = A.diagonal(k=-1)
 
-        # Non-dim time stepping. Match legacy convention: dt is divided by
-        # tAd, ht = dt/2, tau = -ht**2 (the implicit operator coefficient).
+        # Non-dimensional time stepping: ht = dt / 2 and
+        # tau = -ht**2 (implicit operator coefficient)
+
         t = parameters.t0 / tAd
         tf = parameters.tf / tAd
         dt = (tf - t) / parameters.nt
         ht = 0.5 * dt
         tau = -(ht**2)
 
-        # Damping per cable (z_i depends on vt2_i which differs per cable
-        # if tensions differ).
+        # Per-cable damping coefficient (z_i depends on vt2_i, which varies
+        # across cables when tensions differ)
         z = -2.0 * np.pi * np.sqrt(vt2) * zt * ht
 
         un = np.zeros((nc, ns))
@@ -244,11 +252,11 @@ class Bundle:
         n_out = len(parameters.time_vector_output())
         FN = np.zeros((n_out, nc, ns))
         FB = np.zeros((n_out, nc, ns))
-        mids = np.concatenate(([0.0], 0.5 * (ds[:-1] + ds[1:]), [0.0]))
         to_newtons = (m * g * L) 
 
         for k in range(parameters.nt):
-            # Per-cable strain integral and effective wave-speed b_i.
+
+            # Per-cable strain integral and effective wave-speed b_i
             e_vals = np.empty(nc)
             b = np.empty(nc)
             for i in range(nc):
@@ -258,7 +266,15 @@ class Bundle:
                 e_vals[i] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
                 b[i] = vt2[i] + vl2[i] * e_vals[i]
 
-            # User force, evaluated at current state at both t and t+dt.
+            wave = vt2 + vl2 * e_vals
+
+            cfl = np.sqrt(wave) * dt / max(ds)
+            cfl_max = np.max(cfl)
+            if cfl_max > 1:
+                raise ValueError(f"CFL number is {cfl_max:.3e} > 1 at step {k+1}: increase the number "
+                      "of time steps or decrease parameters.ns")
+            
+            # External force evaluated at the current state at t and t + dt
             fn1, fn2, fb1, fb2 = _eval_force(force, s, t, dt, un, ub, 
                                  vn, vb, tAd, L, uAd, m, g, self.geometry)
 
@@ -278,8 +294,8 @@ class Bundle:
                     + ht * (fb1[i, 1:-1] + fb2[i, 1:-1])
                 )
 
-            # Add explicit half of spacer reactions to the RHS, and assemble
-            # block matrix with implicit half on the LHS.
+            # Inject explicit half of spacer reactions into the RHS and
+            # assemble the implicit block matrix on the LHS
             M_block, Rvn, Rvb = _assemble_with_spacers(
                 nc,
                 n,
@@ -301,15 +317,15 @@ class Bundle:
                 Rvb,
             )
 
-            # Solve for v^{n+1} jointly across all cables.
-            # Stack as [vn_0, vb_0, vn_1, vb_1, ...] of length 2*nc*n.
+            # Solve jointly for v^{n+1} across all cables.
+            # State layout: [vn_0, vb_0, vn_1, vb_1, ...] of length 2*nc*n
             rhs = np.empty(2 * nc * n)
             for i in range(nc):
                 rhs[(2 * i) * n : (2 * i + 1) * n] = Rvn[i, :]
                 rhs[(2 * i + 1) * n : (2 * i + 2) * n] = Rvb[i, :]
             sol = scipy.sparse.linalg.spsolve(M_block, rhs)
 
-            # Newmark position update and state replacement.
+            # Newmark position update and state replacement
             for i in range(nc):
                 vnb_i = sol[(2 * i) * n : (2 * i + 1) * n]
                 vbb_i = sol[(2 * i + 1) * n : (2 * i + 2) * n]
@@ -354,11 +370,48 @@ class Bundle:
         tAd: float,
         is_uniform: bool,
     ) -> Tuple[List[dict], int]:
-        """Resolve spacer locations to grid indices and compute non-dim
-        coefficients per edge. Returned list mirrors ``self.spacers``."""
+        """
+        Map spacer locations to grid indices and compute non-dimensional
+        coefficients per edge.
+
+        For 2D spacers on non-uniform meshes, the curvilinear grid spacing
+        array ``ds`` is adjusted locally so that spacer attachment points
+        coincide with grid nodes.
+
+        Parameters
+        ----------
+        ds : numpy.ndarray
+            Normalized curvilinear grid spacings (length ``ns - 1``).
+        L : float
+            Span length (m).
+        m : float
+            Linear mass per sub-conductor (kg/m).
+        g : float
+            Gravitational acceleration (m/s^2).
+        tAd : float
+            Characteristic time scale ``sqrt(L / g)`` (s).
+        is_uniform : bool
+            Whether the input spatial mesh is uniform.
+
+        Returns
+        -------
+        data : list of dict
+            Pre-processed spacer descriptors mirroring ``self.spacers``,
+            each holding interior node indices and non-dimensional edge
+            coefficients.
+        ns : int
+            Updated number of spatial grid nodes.
+        new_ds : numpy.ndarray
+            Updated normalized curvilinear grid spacings.
+
+        New mesh can be plotted with plot_mesh_adaptation (from slenderpy.smulation): 
+        plot_mesh_adaptation(ds_old: np.ndarray, ds_new: np.ndarray, x_center: float, w_nd: float, case_name: str)
+        
+        """
         ns = len(ds) + 1
         data = []
-
+        new_ds = ds
+        
         for spacer in self.spacers:
             if not self.is_2d:
                 # 1D spacer: nearest interior node
@@ -505,10 +558,17 @@ def _eval_force(
     g: float,
     geometry: List[Tuple[float, float]],
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Both calls pass the current state; only the time argument differs.
+    """
+    Evaluate external forces at ``t`` and ``t + dt``.
 
-    This matches the legacy single-cable semantics and is what makes
-    the user force explicit while the cable operator stays implicit.
+    Both evaluations use the current state ``(un, ub, vn, vb)``, especially for the wind effect.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        Non-dimensional force arrays ``(fn1, fn2, fb1, fb2)`` of shape
+        ``(n_cables, ns)`` in the normal and binormal directions at
+        ``t`` and ``t + dt``.
     """
     geom = np.asarray(geometry, dtype=float)
     y = ub * L + geom[:, 0:1]   
@@ -534,6 +594,7 @@ def _eval_force(
     fb2_arr = np.broadcast_to(np.asarray(fb2, dtype=float) * scale, shape).copy()
 
     return fn1_arr, fn2_arr, fb1_arr, fb2_arr
+
 
 
 def _utef(
@@ -576,12 +637,13 @@ def _assemble_with_spacers(
     Rvn: np.ndarray,
     Rvb: np.ndarray,
 ) -> Tuple[scipy.sparse.csr_matrix, np.ndarray, np.ndarray]:
-    """Assemble the global implicit operator including spacer coupling,
-    and inject the explicit half of the spacer reactions into the RHS.
+    """
+    Assemble the global implicit operator with spacer coupling and
+    inject the explicit part of spacer reactions into the RHS.
 
-    State ordering in the global system: for sub-conductor i, the block
-    [vn_i] occupies rows/cols [(2 i) n, (2 i + 1) n), and [vb_i] occupies
-    rows/cols [(2 i + 1) n, (2 i + 2) n).
+    For sub-conductor ``i``, the ``vn_i`` block occupies indices
+    ``[2 * i * n, (2 * i + 1) * n)`` and the ``vb_i`` block occupies
+    indices ``[(2 * i + 1) * n, (2 * i + 2) * n)``
     """
     # Per-cable diagonal blocks: banded (3 diagonals) for vn and for vb.
     blocks = []
@@ -595,11 +657,11 @@ def _assemble_with_spacers(
         blocks.append(M_i)  # for vn_i
         blocks.append(M_i.copy())  # for vb_i
 
-    # Spacer contributions. For each edge of each spacer, at interior
-    # node n_k, add implicit coupling on velocity (both n and b
-    # components, since the spacer is isotropic in the perpendicular
-    # plane) and inject the explicit-state portion of the reaction into
-    # the RHS.
+    # Spacer contributions: for each edge, add implicit velocity coupling
+    # to the diagonal blocks at interior nodes idx_L and idx_R (which
+    # coincide for 1D spacers), using distinct normal (K_n, Cd_n, Jb) and
+    # binormal (K_b, Cd_b, Jt) translational and rotational/torsional
+    # parameters, and inject the explicit part of the reactions into Rvn/Rvb.
 
     
     for sp_d in spacer_data:
@@ -633,7 +695,7 @@ def _assemble_with_spacers(
             M_i_vb = blocks[2 * i + 1]
             M_j_vb = blocks[2 * j + 1]
 
-            # Composante normale (vn)
+            # Normal component (vn)
             M_i_vn[idx_L, idx_L] += (coup_K_n + coup_J_n)
             M_i_vn[idx_L, idx_R] += (coup_K_n - coup_J_n)
             M_i_vn[idx_R, idx_L] += (coup_K_n - coup_J_n)
@@ -644,7 +706,7 @@ def _assemble_with_spacers(
             M_j_vn[idx_R, idx_L] += (coup_K_n - coup_J_n)
             M_j_vn[idx_R, idx_R] += (coup_K_n + coup_J_n)
 
-            # Composante binormale (vb)
+            # Binormal component (vb)
             M_i_vb[idx_L, idx_L] += (coup_K_b + coup_J_b)
             M_i_vb[idx_L, idx_R] += (coup_K_b - coup_J_b)
             M_i_vb[idx_R, idx_L] += (coup_K_b - coup_J_b)
@@ -682,8 +744,8 @@ def _assemble_with_spacers(
             Rvb[i, idx_R] += dt * (f_i_b_trans - f_i_b_tors_L)
             Rvb[j, idx_R] -= dt * (f_i_b_trans - f_i_b_tors_L)
 
-    # Build block-diagonal portion first, then inject off-diagonal spacer
-    # couplings. Block ordering: [vn_0, vb_0, vn_1, vb_1, ...].
+    # Assemble block-diagonal matrix, then inject off-diagonal spacer
+    # couplings. Block ordering: [vn_0, vb_0, vn_1, vb_1, ...]
     M_block = scipy.sparse.block_diag(blocks, format="lil")
 
     for sp_d in spacer_data:
@@ -715,7 +777,7 @@ def _assemble_with_spacers(
             base_i_vb = (2 * i + 1) * n
             base_j_vb = (2 * j + 1) * n
 
-            # Composante normale (vn)
+            # Normal component (vn)
             M_block[base_i_vn + idx_L, base_j_vn + idx_L] -= (coup_K_n + coup_J_n)
             M_block[base_i_vn + idx_L, base_j_vn + idx_R] -= (coup_K_n - coup_J_n)
             M_block[base_i_vn + idx_R, base_j_vn + idx_L] -= (coup_K_n - coup_J_n)
@@ -727,7 +789,7 @@ def _assemble_with_spacers(
             M_block[base_j_vn + idx_R, base_i_vn + idx_L] -= (coup_K_n - coup_J_n)
             M_block[base_j_vn + idx_R, base_i_vn + idx_R] -= (coup_K_n + coup_J_n)
 
-            # Composante binormale (vb)
+            # Binormal component (vb)
             M_block[base_i_vb + idx_L, base_j_vb + idx_L] -= (coup_K_b + coup_J_b)
             M_block[base_i_vb + idx_L, base_j_vb + idx_R] -= (coup_K_b - coup_J_b)
             M_block[base_i_vb + idx_R, base_j_vb + idx_L] -= (coup_K_b - coup_J_b)

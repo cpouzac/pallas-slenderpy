@@ -11,15 +11,15 @@ from slenderpy import simulation
 from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
 from slenderpy.cable.bundle.cable import Cable
 from slenderpy.cable.bundle.spacer import twin_spacer, Spacer, SpacerEdge
-
+import sys
 
 def _aster570():
     return Cable(
         mass=1.57,
         diameter=0.031,
-        EA=3.76e07,
+        EA=3.76e06,
         spanlength=240.0,
-        tension=3.7e04,
+        tension=3.7e03,
         h=0.0,
     )
 
@@ -91,10 +91,11 @@ def run_convergence_sim_uni(ns, tf=1.0, dt=5.0e-4):
     return un1_full, new_ds
 
 def spatial_convergence_study():
-    ns_list = [41, 81, 161, 321]
-    ns_ref = 641
-    L = 200.0
-    
+    ns_list = [21, 41, 81, 161]
+    ns_ref = 321
+    cable = _aster570()
+    L = cable.length
+
     print(f"Calcul de la solution de référence (ns={ns_ref})...")
     u_ref, ds_ref = run_convergence_sim_uni(ns_ref)
     
@@ -138,11 +139,6 @@ def spatial_convergence_study():
     plt.legend()
     plt.tight_layout()
     plt.show()
-
-# if __name__ == "__main__":
-#     spatial_convergence_study()
-
-
 
 
 
@@ -207,9 +203,10 @@ def run_convergence_sim(mode, ns, tf=10.0, dt=5.0e-4, fixed_width=0.05):
 
 
 def order_of_convergence_study():
-    ns_list = [41, 81, 161, 321]
-    ns_ref = 641
-    L = 200.0
+    ns_list = [21, 41, 81, 161]
+    ns_ref = 321
+    cable = _aster570()
+    L = cable.length
 
     # Reference solution
     print(f"Calcul des références (ns={ns_ref})...")
@@ -265,11 +262,6 @@ def order_of_convergence_study():
     plt.tight_layout()
     plt.show()
 
-# if __name__ == "__main__":
-#     order_of_convergence_study()
-
-
-
 
 
 
@@ -283,7 +275,7 @@ def order_of_convergence_study():
 # TEMPORAL CONVERGENCE STUDY
 #########
 
-def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
+def run_time_convergence_sim(mode, dt, ns=81, tf=1.0, fixed_width=0.05):
     """
     Temporal convergence simulation for a fixed spatial mesh.
     mode="1D" uses a 1D spacer (uniform mesh).
@@ -456,7 +448,7 @@ def run_time_convergence_sim(mode, dt, ns=351, tf=1.0, fixed_width=0.05):
 
 def time_convergence_study_multi():
     ns_fixed = 351
-    dt_list = [1.0e-2, 5.0e-3, 2.5e-3, 1.25e-3]
+    dt_list = [3.0e-3, 2.0e-3, 2.5e-3, 1.25e-4]
     dt_ref = 3.125e-4
     tf = 5.0
 
@@ -505,4 +497,22 @@ def time_convergence_study_multi():
 
     plt.show()
 
-time_convergence_study_multi()
+
+if __name__ == "__main__":
+    STUDY = "all"  # "all", "spatial_uni", "spatial_2d", ou "temporal"
+
+    studies = {
+        "spatial_uni": spatial_convergence_study,
+        "spatial_2d": order_of_convergence_study,
+        "temporal": time_convergence_study_multi,
+    }
+
+    choices = sys.argv[1:] or ([*studies] if STUDY == "all" else [STUDY])
+    if "all" in choices:
+        choices = list(studies)
+
+    for name in choices:
+        if name not in studies:
+            raise ValueError(f"Étude inconnue {name!r}. Choisir parmi : all, {', '.join(studies)}")
+        print(f"\n {name} ")
+        studies[name]()

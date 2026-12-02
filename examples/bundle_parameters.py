@@ -23,17 +23,6 @@ from slenderpy.cable.bundle.cable import Cable
 from slenderpy.cable.bundle.spacer import twin_spacer, Spacer, SpacerEdge
 
 
-if __name__ == "__main__":
-    STUDY = "torsion"  
-
-    if STUDY == "width":
-        comparative_study()
-    elif STUDY == "torsion":
-        comparative_study_j_coef()
-    else:
-        raise ValueError(f"Unknown study {STUDY!r}. Choose 'width' or 'torsion'.")
-
-
 def _aster570():
     return Cable(
         mass=1.57,
@@ -64,7 +53,7 @@ def run_simulation(j, mode="1D", width=0.035):
     
     bundle = Bundle(cables=[cable, cable], spacers=spacers)
 
-    ns = 351
+    ns = 81
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
 
@@ -84,7 +73,7 @@ def run_simulation(j, mode="1D", width=0.035):
     los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
 
     params = simulation.Parameters(
-        ns=ns, t0=0.0, tf=6.0, dt=2.0e-3, dr=2.0e-2, los=los, pp=False,
+        ns=ns, t0=0.0, tf=6.0, dt=2.0e-4, dr=2.0e-2, los=los, pp=False,
     )
 
     s_centre = 0.30
@@ -150,8 +139,6 @@ def comparative_study():
     plt.tight_layout()
     plt.show()
 
-# if __name__ == "__main__":
-#     comparative_study()
 
 
 
@@ -200,8 +187,15 @@ def comparative_study_j_coef():
     plt.tight_layout()
     plt.show()
 
+
+
 if __name__ == "__main__":
-    comparative_study_j_coef()
+    STUDY = "width"  
 
-
+    if STUDY == "width":
+        comparative_study()
+    elif STUDY == "torsion":
+        comparative_study_j_coef()
+    else:
+        raise ValueError(f"Unknown study {STUDY!r}. Choose 'width' or 'torsion'.")
 
