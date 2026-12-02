@@ -11,7 +11,7 @@ The user-supplied external force callback is treated explicitly in state
 (evaluated at t and t+dt with the current state, then averaged). Spacer
 reactions are linear and are handled implicitly through the block matrix.
 
-Finite-difference operators come from :mod:`slenderpy.fdm_utils` and the
+Finite-difference operators come from :mod:`slenderpy.fd_utils` and the
 small non-dimensionalisation logic is implemented inline.
 """
 
