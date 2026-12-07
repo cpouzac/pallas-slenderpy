@@ -42,8 +42,8 @@ def run() -> None:
     geometry = [(0.0, 0.0), (0.4, 0.0)]
     bundle = Bundle(
         cables=[cable, cable],
-        spacers=[twin_spacer(s=1./2, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0,
-                             is_2d = True, delta_n=0.0, delta_b=0.0, j_b=200, j_t=200, width=0.0325, l0 = 0.4)],
+        spacers=[twin_spacer(s=1./2, k_n = 0.0, c_n=0.0, k_b=5.0e4, c_b=106.0,
+                             is_2d = True, delta_n=0.0, delta_b=0.0, j_b=362.8, j_t=362.8, width=0.0325, l0 = 0.4)],
         geometry=geometry,
     )
 
@@ -60,7 +60,7 @@ def run() -> None:
 
     spacer_data, ns, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
     
-    los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
+    los = np.cumsum(ds)[:-1].tolist()
 
     params = simulation.Parameters(
         ns=ns,
@@ -69,8 +69,7 @@ def run() -> None:
         dt=2.0e-4,
         dr=2.0e-2,
         los=los,
-        pp=False,
-    )
+        pp=False,)
 
     ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
 
@@ -79,6 +78,7 @@ def run() -> None:
         position = 1./L,
         t_start = 0.0,
         t_end = 50.0,
+        axe = 0,
         nc = 2,
         c = 0,
         L = L,)
@@ -95,8 +95,8 @@ def run() -> None:
 
     t_full = np.arange(params.nt)*params.dt
 
-    un0 = res.data["un_0"].values 
-    un1 = res.data["un_1"].values
+    un0 = res.data["ub_0"].values 
+    un1 = res.data["ub_1"].values
 
     s_motor = 1./L 
     s_sensor = 0.5   
@@ -132,16 +132,16 @@ def run() -> None:
         force2 = FN[:, 1, i_grid]
 
         ax_d = axes_disp[idx]
-        ax_d.plot(t_axis, z1, label=f"Normal displacement at {pos} (cable 1)")
-        ax_d.plot(t_axis, z2, label=f"Normal displacement at {pos} (cable 2)")
+        ax_d.plot(t_axis, z1, label=f"Binormal displacement at {pos} (cable 1)")
+        ax_d.plot(t_axis, z2, label=f"Binormal displacement at {pos} (cable 2)")
         ax_d.set_ylabel("Displacement [m]")
         ax_d.grid(True, alpha=0.3)
         ax_d.legend()
 
 
         ax_f = axes_force[idx]
-        ax_f.plot(t_axis, force1, label=f"Normal force at {pos} (cable 1)")
-        ax_f.plot(t_axis, force2, label=f"Normal force at {pos} (cable 2)")
+        ax_f.plot(t_axis, force1, label=f"Binormal force at {pos} (cable 1)")
+        ax_f.plot(t_axis, force2, label=f"Binormal force at {pos} (cable 2)")
         ax_f.set_ylabel("Force [N/m]")
         ax_f.grid(True, alpha=0.3)
         ax_f.legend()
