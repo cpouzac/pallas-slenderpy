@@ -474,9 +474,12 @@ class Bundle:
                     f"Spacer at s={spacer.s} maps to or overlaps a boundary node"
                     f"choose s strictly inside ]0, 1[."
                 )
-
-            k_scale = 4.0 * m * g * ds_local
+            ds_L = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
+            ds_R = 0.5 * (ds[full_idx_right - 1] + ds[full_idx_right])
+            ds_local = 0.5 * (ds_L + ds_R)
+            k_scale = 4.0 * m * g *ds_local
             c_scale = k_scale * tAd
+            j_scale = m * g * ds_local * (w_dim ** 2)
             edges_nd = []
             for e in spacer.edges:
                 edges_nd.append({
@@ -488,8 +491,8 @@ class Bundle:
                         "C_nd_b": e.c_b / c_scale,
                         "delta_n": e.delta_n / L,
                         "delta_b": e.delta_b / L,
-                        "J_b_nd": 0.0 if e.j_b == 0.0 else e.j_b / (m * g * e.l0**3 * w_dim),
-                        "J_t_nd": e.j_t / (m * g * e.l0**4),
+                        "J_b_nd": 0.0 if (not self.is_2d or e.j_b == 0.0) else e.j_b / j_scale,
+                        "J_t_nd": 0.0 if (not self.is_2d or e.j_t == 0.0) else e.j_t / j_scale,
                         "width_nd": w_nd,
                     })
 

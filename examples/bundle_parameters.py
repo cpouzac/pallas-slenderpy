@@ -51,7 +51,7 @@ def run_simulation(j, mode="1D", width=0.035):
                                is_2d=True, delta_n=0.0, delta_b=0.0, 
                                j_b=j, j_t=j, width=width, l0=0.4)]
     
-    bundle = Bundle(cables=[cable, cable], spacers=spacers)
+    bundle = Bundle(cables=[cable, cable], spacers=spacers, geometry = [(0.0, 0.0), (0.4, 0.0)])
 
     ns = 81
     s = np.linspace(0.0, 1.0, ns)

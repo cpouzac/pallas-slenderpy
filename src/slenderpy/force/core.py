@@ -251,10 +251,14 @@ class PointExcitation(Force):
         Start of the excitation (s).
     t_end
         End of the excitation (s).
+    axe:
+        Optional: 0 = binormal, 1 = normal. Default is 1.
     nc
         Optional: number of cables in the Bundle. Default is None (no Bundle).
     c
         Optional: cable number on which the excitation is applied, if on a Bundle. Default is 0.
+    L
+        Optionnal: cable length. If precised, the amplitude is adimensionned by L.
     
     """
 
@@ -263,6 +267,7 @@ class PointExcitation(Force):
     position: float
     t_start: float = 0.0
     t_end: float = math.inf
+    axe: int = 1
     nc: int | None = None
     c: int = 0
     L: float | None = None
@@ -289,22 +294,31 @@ class PointExcitation(Force):
                 f"position ({self.position}) is past the span end ({x[-1]})"
             )
         fz = np.zeros_like(x)
+        fy = np.zeros_like(x)
         if self.t_start <= t <= self.t_end:
             node = int(np.argmin(np.abs(x - self.position)))
             node = min(max(node, 1), x.size - 2)
             phase = 2.0 * np.pi * self.frequency * (t - self.t_start)
             if self.L is None:
                 width = 0.5 * (x[node + 1] - x[node - 1])
-                fz[node] = self.amplitude * np.sin(phase) / width
+                if self.axe == 1:
+                    fz[node] = self.amplitude * np.sin(phase) / width
+                else:
+                    fy[node] = self.amplitude * np.sin(phase) / width
             else:
-                fz[node] = self.amplitude * np.sin(phase) / self.L
+                if self.axe == 1:
+                    fz[node] = self.amplitude * np.sin(phase) / self.L
+                else:
+                    fy[node] = self.amplitude * np.sin(phase) / self.L
         
         if self.nc is None:
-            return np.zeros_like(x), fz
+            return fy, fz
 
-        res = np.zeros((self.nc, x.size), dtype=fz.dtype)
-        res[self.c, :] = fz
-        return np.zeros_like(res), res
+        res_z = np.zeros((self.nc, x.size), dtype=fz.dtype)
+        res_z[self.c, :] = fz
+        res_y = np.zeros((self.nc, x.size), dtype=fy.dtype)
+        res_y[self.c, :] = fy
+        return res_y, res_z
 
 
 
