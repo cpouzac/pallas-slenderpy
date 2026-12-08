@@ -142,7 +142,7 @@ def run() -> None:
         ax_f = axes_force[idx]
         ax_f.plot(t_axis, force1, label=f"Binormal force at {pos} (cable 1)")
         ax_f.plot(t_axis, force2, label=f"Binormal force at {pos} (cable 2)")
-        ax_f.set_ylabel("Force [N/m]")
+        ax_f.set_ylabel("Force [N]")
         ax_f.grid(True, alpha=0.3)
         ax_f.legend()
 

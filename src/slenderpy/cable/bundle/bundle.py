@@ -67,8 +67,7 @@ class Bundle:
     Parameters
     ----------
     cables : list of Cable
-        Sub-conductors (at least one). All sub-conductors share the same
-        span length ``L``; this is enforced at construction. For the first
+        Sub-conductors (at least one). For the first
         iteration all sub-conductors are also required to share the same
         linear mass, so that Newton's third law on spacer reactions yields
         symmetric non-dimensional coefficients. Lifting this restriction
@@ -84,17 +83,15 @@ class Bundle:
     ----------
     is_2d: boolean
         Inicates if the bundle spacers are 2D or not.
+    length_bundle: mean length of cables composing the bundle.
     """
 
     def __init__(self, cables: List[Cable], spacers: List[Spacer], 
                 geometry: List[Tuple[float, float]] | None = None,) -> None:
         if len(cables) < 1:
             raise ValueError("Bundle needs at least one cable")
-        L0 = cables[0].length
         m0 = cables[0].mass
-        for c in cables[1:]:
-            if not np.isclose(c.length, L0):
-                raise ValueError("all cables in a bundle must share the same length")
+        for c in cables:
             if not np.isclose(c.mass, m0):
                 raise ValueError(
                     "all cables in a bundle must share the same linear mass "
@@ -107,6 +104,13 @@ class Bundle:
                         f"SpacerEdge references cable index out of range "
                         f"(have {len(cables)} cables, edge has i={e.i}, j={e.j})"
                     )
+        length_bundle = 0.0
+        for c in cables:
+            length_bundle += c.length
+        if len(cables) != 0:
+            length_bundle = length_bundle/len(cables) 
+        self.length_bundle = length_bundle 
+
         self.cables = list(cables)
         self.spacers = list(spacers)
         if geometry is None:
@@ -182,7 +186,7 @@ class Bundle:
         """
 
         nc = self.n_cables
-        L = self.cables[0].length
+        L = self.length_bundle
         m = self.cables[0].mass
         g = self.cables[0].g
         tAd = float(np.sqrt(L / g))
@@ -246,7 +250,7 @@ class Bundle:
         if force is None:
             force_tuple: Tuple[Callable, ...] = ()
 
-        res.start_timer()
+        
         pb = _spb.generate(parameters.pp, parameters.nt, desc=__name__)
 
         n_out = len(parameters.time_vector_output())
@@ -254,6 +258,11 @@ class Bundle:
         FB = np.zeros((n_out, nc, ns))
         to_newtons = (m * g * L) 
 
+        sags = []
+        for c in self.cables:
+            sags.append(c.static_shape(s))
+
+        res.start_timer()
         for k in range(parameters.nt):
 
             # Per-cable strain integral and effective wave-speed b_i
@@ -276,7 +285,7 @@ class Bundle:
             
             # External force evaluated at the current state at t and t + dt
             fn1, fn2, fb1, fb2 = _eval_force(force, s, t, dt, un, ub, 
-                                 vn, vb, tAd, L, uAd, m, g, self.geometry)
+                                 vn, vb, tAd, L, uAd, m, g, self.geometry, sags)
 
             Rvn = np.empty((nc, n))
             Rvb = np.empty((nc, n))
@@ -560,6 +569,7 @@ def _eval_force(
     m: float,
     g: float,
     geometry: List[Tuple[float, float]],
+    sags: List[np.ndarray]
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Evaluate external forces at ``t`` and ``t + dt``.
@@ -575,7 +585,7 @@ def _eval_force(
     """
     geom = np.asarray(geometry, dtype=float)
     y = ub * L + geom[:, 0:1]   
-    z = un * L + geom[:, 1:2]
+    z = un * L + geom[:, 1:2] + np.asarray(sags)
     vy = vb * uAd
     vz = vn * uAd
     t_dim = t * tAd

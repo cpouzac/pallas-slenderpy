@@ -9,6 +9,7 @@ axial energies, whose total stays constant.
 
 import matplotlib.pyplot as plt
 import numpy as np
+import time
 
 from slenderpy import simulation
 from slenderpy.cable import dynamic, frequency
@@ -21,6 +22,7 @@ parameters = simulation.Parameters(ns=101, tf=120.0, dt=2.0e-03, dr=2.0e-02, los
 # 0.5 m half-sine offsets, out of plane and in plane
 x, y, z = dynamic.equilibrium(conductor, span, parameters.ns)
 bump = 0.5 * np.sin(np.pi * x / span.length)
+t_start = time.perf_counter()
 res = dynamic.solve(
     conductor,
     span,
@@ -29,6 +31,11 @@ res = dynamic.solve(
     implicit_strain=True,
     energy=True,
 )
+
+elapsed = time.perf_counter() - t_start
+
+print(f"Temps total       : {elapsed:.3f} s")
+print(f"Temps par pas     : {elapsed / parameters.nt * 1e3:.3f} ms/step ({parameters.nt} pas)")
 spc = simulation.spectrum(res)
 f_taut = frequency.natural(span.length, span.tension, span.sld, conductor.mass)
 

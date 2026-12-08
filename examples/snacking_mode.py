@@ -52,48 +52,58 @@ def run() -> None:
     cable0 = _cable_0()
     cable1 = _cable_1()
 
-    k_n = 1e4
-    c_n = 200.0
-    k_b = 1e4
-    c_b = 200.0
+    d = 2.54e-2
+
+    k_n = 0.0
+    c_n = 0.0
+    k_b = 5.e4
+    c_b = 106.0
     is_2d = True
     delta_n = 0.0
     delta_b = 0.0
-    j_b = 200.0
-    j_t = 200.0
-    width = 0.065
-    l0 = 15*2.54e-2
+    j_b = 362.8
+    j_t = 362.8
+    width = 0.035
+    l0 = 15*d
 
-    geometry = [(0.0, 0.0), (l0, -2.5*2.54e-2)]
-
-    spacer0 = Spacer(
-        s=1./3,
-        edges=(SpacerEdge(i=0, j=1, k_n=k_n, c_n=c_n, k_b=k_b, c_b=c_b, 
-                  is_2d = is_2d, delta_n = delta_n, delta_b = delta_b, j_b = j_b, j_t = j_t, 
-                  width = width, l0 = l0), ), 
-                  is_2d = is_2d, width = width)
-
-    spacer1 = Spacer(
-        s=2./3,
-        edges=(SpacerEdge(i=0, j=1, k_n=k_n, c_n=c_n, k_b=k_b, c_b=c_b, 
-                  is_2d = is_2d, delta_n = delta_n, delta_b = delta_b, j_b = j_b, j_t = j_t, 
-                  width = width, l0 = l0), ), 
-                  is_2d = is_2d, width = width)
-
-    bundle = Bundle(
-        cables=[cable0, cable1],
-        spacers=[spacer0, spacer1],
-        geometry = geometry,
-    )
-
-
-    ns = 321
+    ns = 91
     is_uniform = False
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
 
+    cables = [cable0, cable1]
+
+    geometry = [(0.0, 0.0), (l0, -2.5*d)]
+
+    spacer_edge_0 =  SpacerEdge(i=0, j=1, k_n=k_n, c_n=c_n, k_b=k_b, c_b=c_b, 
+                    is_2d = is_2d, delta_n = delta_n, delta_b = delta_b, j_b = j_b, j_t = j_t, 
+                    width = width, l0 = l0)
+
+    spacer_edge_1 =  SpacerEdge(i=0, j=1, k_n=k_n, c_n=c_n, k_b=k_b, c_b=c_b, 
+                    is_2d = is_2d, delta_n = delta_n, delta_b = delta_b, j_b = j_b, j_t = j_t, 
+                    width = width, l0 = l0)
+
+    spacer_edge_0.calc_delta(cables, s, 1./3)
+    spacer_edge_1.calc_delta(cables, s, 2./3)
+
+    spacer0 = Spacer(
+        s=1./3,
+        edges=(spacer_edge_0,), 
+                  is_2d = is_2d, width = width)
+
+    spacer1 = Spacer(
+        s=2./3,
+        edges=(spacer_edge_1, ), 
+                  is_2d = is_2d, width = width)
+
+    bundle = Bundle(
+        cables=cables,
+        spacers=[spacer0, spacer1],
+        geometry = geometry,)
+
+
     # Per-cable non-dimensionalisation
-    L = bundle.cables[0].length
+    L = bundle.length_bundle
     m = bundle.cables[0].mass
     g = bundle.cables[0].g
     tAd = float(np.sqrt(L / g))
@@ -104,7 +114,7 @@ def run() -> None:
     my_wind = ConstantWind(speed=10.0)
 
     force_callback = AeroForceBundle(
-    diameter=0.0254, 
+    diameter=d, 
     wind=my_wind,         
     aero_model="price",     
     air_density=1.204)
@@ -113,46 +123,61 @@ def run() -> None:
 
 
 
-    params_relax = simulation.Parameters(
-        ns=ns, t0=0.0, tf=20.0, 
-        dt=0.01, dr=1.0,  
-        los=s_adapted.tolist(), 
-        pp=False
-    )
-    
-    res_relax= bundle.solve(spacer_data, ds, ns, params_relax, 
-        force=(force_callback,), zt=2.0, initial_conditions=None
-    )
-
-    un_eq = [res_relax.data[f"un_{i}"].values[-1, :] for i in range(2)]
-    ub_eq = [res_relax.data[f"ub_{i}"].values[-1, :] for i in range(2)]
-    ic_eq = InitialConditions(un=un_eq, ub=ub_eq)
-
-
-
-
     params_wio = simulation.Parameters(
-        ns=ns, t0=20.0, tf=300.0, 
+        ns=ns, t0=20.0, tf=200.0, 
         dt=0.002, 
         dr=0.02, 
         los=s_adapted[1:-1].tolist(), 
         pp=True
     )
 
-    res = bundle.solve(spacer_data, ds, ns, params_wio, 
-        force=(force_callback,), zt=0.0, initial_conditions=ic_eq)
+    params_relax = simulation.Parameters(
+        ns=ns, t0=0.0, tf=20.0,
+        dt=0.01, dr=1.0,
+        los=s_adapted.tolist(),
+        pp=True,
+    )
+    res_relax = bundle.solve(
+        spacer_data, ds, ns, params_relax,
+        force=(force_callback,), zt=2.0, initial_conditions=None,
+    )
 
+    un_eq = [res_relax.data[f"un_{i}"].values[-1, :] for i in range(2)]
+    ub_eq = [res_relax.data[f"ub_{i}"].values[-1, :] for i in range(2)]
 
+    mode2 = np.sin(2.0 * np.pi * s_adapted)
+    mode2[0] = mode2[-1] = 0.0
+    ic_eq = InitialConditions(
+        un=un_eq,
+        ub=ub_eq,
+        vb=[0.05 * mode2, 0.05 * mode2],    # balancement d'ensemble (en phase)
+        vn=[-0.02 * mode2, 0.02 * mode2],   # roulis du faisceau (en opposition)
+    )
+
+    res = bundle.solve(
+        spacer_data, ds, ns, params_wio,
+        force=(force_callback,), zt=0.0, initial_conditions=ic_eq,
+    )
 
     t_axis = np.asarray(res.lot())
 
     y_leeward = res.data["ub_1"].values  
 
+    sags = []
+    for c in bundle.cables:
+        sags.append(c.static_shape(s_adapted))
+
+   
  
     los_arr = np.array(s_adapted[1:-1].tolist())
     subspan_targets = [1/6.0, 3/6.0, 5/6.0]  
     subspans = [np.abs(los_arr - target).argmin() for target in subspan_targets]
-
+    # Vérifier où se trouve réellement cable1 dans le sillage (en diamètres d)
+    y_rel = (res.data["ub_1"].values[-1, :] - res.data["ub_0"].values[-1, :] + l0) / d
+    z_rel = (res.data["un_1"].values[-1, :] - res.data["un_0"].values[-1, :]
+            + (sags[1][1:-1] - sags[0][1:-1]) - 2.5 * d) / d
+    print("y_rel/d aux sous-portées :", y_rel[subspans])
+    print("z_rel/d aux sous-portées :", z_rel[subspans])
 
     fig1 = plt.figure(figsize=[14, 8])
     ax = fig1.add_subplot(111)

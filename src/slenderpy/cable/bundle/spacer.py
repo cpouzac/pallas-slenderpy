@@ -19,6 +19,7 @@ two-sub-conductor case (single edge between cables ``0`` and ``1``).
 """
 from dataclasses import dataclass
 from dataclasses import field
+import numpy as np
 from typing import Tuple
 
 
@@ -110,7 +111,16 @@ class SpacerEdge:
         if self.width < 0.0:
             raise ValueError("SpacerEdge width must be non-negative")
 
-
+    def calc_delta(self, cables, s, s_spacer):
+        if cables[0].length != cables[1].length:
+            idx = int(np.argmin(np.abs(s - s_spacer)))
+            sag_0 = cables[0].static_shape(s)[idx]
+            sag_1 = cables[1].static_shape(s)[idx]
+            d_sag = sag_1 - sag_0
+            delta_b = self.l0 - np.sqrt(self.l0**2 - d_sag**2)
+            delta_n = d_sag
+            object.__setattr__(self, 'delta_n', delta_n)
+            object.__setattr__(self, 'delta_b', delta_b)
 
 
 @dataclass(frozen=True)
