@@ -263,17 +263,55 @@ class Bundle:
             sags.append(c.static_shape(s))
 
         res.start_timer()
-        for k in range(parameters.nt):
 
+        # Array of total spacers mass on each cable
+        array_mass_spacer = np.zeros((nc, len(spacer_data)))
+        n_spacer = 0
+        for sp_d in spacer_data:
+            for e in sp_d["edges"]:
+                i = e["i"]
+                j = e["j"]
+                m_spacer = e["m"]
+                array_mass_spacer[i, n_spacer] += m_spacer
+                array_mass_spacer[j, n_spacer] += m_spacer
+            n_spacer += 1
+        
+        for k in range(parameters.nt):
             # Per-cable strain integral and effective wave-speed b_i
-            e_vals = np.empty(nc)
-            b = np.empty(nc)
+            e_vals = np.empty((nc, len(spacer_data) + 1))
+            b = np.empty((nc, len(spacer_data) + 1))
             for i in range(nc):
-                h_i = -un[i, :] / vt2[i] + 0.5 * (
-                    (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2
-                )
-                e_vals[i] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
-                b[i] = vt2[i] + vl2[i] * e_vals[i]
+                h_i = -un[i, :] / vt2[i]+ 0.5 * (
+                    (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2)
+                e_vals[i, :] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
+
+        
+            for sp_d in spacer_data:
+                idx_L = sp_d["interior_idx_left"]
+                idx_R = sp_d.get("interior_idx_right")
+                if idx_R is None:
+                    idx_R = idx_L
+        
+                full_idx_left = idx_L + 1
+                full_idx_right = idx_R + 1
+
+                for e in sp_d["edges"]:
+                    i = e["i"]
+                    j = e["j"]
+                    m_spacer = e["m"]
+                    h_i_left_add = -un[i, full_idx_left] / (vt2[i] * m) * (m_spacer / 4)
+                    h_i_right_add = -un[i, full_idx_right] / (vt2[i] * m) * (m_spacer / 4)
+                    e_vals[i] += 0.5 * (h_i_left_add * (ds[full_idx_left - 1] + ds[full_idx_left]) + h_i_right_add * (ds[full_idx_right - 1] + ds[full_idx_right]))
+                    h_j_left_add = -un[j, full_idx_left] / (vt2[j] * m) * (m_spacer / 4)
+                    h_j_right_add = -un[j, full_idx_right] / (vt2[j] * m) * (m_spacer / 4)
+                    e_vals[j] += 0.5 * (h_j_left_add * (ds[full_idx_left - 1] + ds[full_idx_left]) + h_j_right_add * (ds[full_idx_right - 1] + ds[full_idx_right]))
+
+            for i in range(nc):
+                n_spacer = 0
+                b[i, 0] = vt2[i] + vl2[i] * e_vals[i]
+                for sp_d in spacer_data:
+                    b[i, n_spacer + 1] = (vt2[i] + vl2[i] * e_vals[i])*m/(m + array_mass_spacer[i, n_spacer]/4)
+                    n_spacer += 1
 
             wave = vt2 + vl2 * e_vals
 
@@ -302,6 +340,18 @@ class Bundle:
                     + (1.0 + z[i]) * vb[i, 1:-1]
                     + ht * (fb1[i, 1:-1] + fb2[i, 1:-1])
                 )
+
+            for sp_d in spacer_data:
+                idx_L = sp_d["interior_idx_left"]
+                idx_R = sp_d.get("interior_idx_right")
+                if idx_R is None:
+                    idx_R = idx_L
+                full_L = idx_L + 1
+                full_R = idx_R + 1
+                for e in sp_d["edges"]:
+                    i = e["i"]
+                    j = e["j"]
+                    Rvn[i, idx_L] =  
 
             # Inject explicit half of spacer reactions into the RHS and
             # assemble the implicit block matrix on the LHS
@@ -420,7 +470,6 @@ class Bundle:
         ns = len(ds) + 1
         data = []
         new_ds = ds
-        
         for spacer in self.spacers:
             if not self.is_2d:
                 # 1D spacer: nearest interior node
@@ -486,11 +535,11 @@ class Bundle:
             ds_L = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
             ds_R = 0.5 * (ds[full_idx_right - 1] + ds[full_idx_right])
             ds_local = 0.5 * (ds_L + ds_R)
-            k_scale = 4.0 * m * g *ds_local
-            c_scale = k_scale * tAd
-            j_scale = m * g * ds_local * (w_dim ** 2)
             edges_nd = []
             for e in spacer.edges:
+                k_scale = 4.0 * (m + e.m/4) * g *ds_local
+                c_scale = k_scale * tAd
+                j_scale = (m + e.m/4) * g * ds_local * (w_dim ** 2)
                 edges_nd.append({
                         "i": e.i,
                         "j": e.j,
@@ -503,6 +552,7 @@ class Bundle:
                         "J_b_nd": 0.0 if (not self.is_2d or e.j_b == 0.0) else e.j_b / j_scale,
                         "J_t_nd": 0.0 if (not self.is_2d or e.j_t == 0.0) else e.j_t / j_scale,
                         "width_nd": w_nd,
+                        "m": e.m,
                     })
 
             data.append(
@@ -510,6 +560,7 @@ class Bundle:
                     "interior_idx_left": interior_idx_left,
                     "interior_idx_right": interior_idx_right,
                     "edges": edges_nd,
+                    "m_spacer_tot": m_spacer_tot,
                 })
 
         return data, ns, new_ds
