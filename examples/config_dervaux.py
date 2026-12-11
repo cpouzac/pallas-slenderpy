@@ -42,7 +42,7 @@ def run() -> None:
     geometry = [(0.0, 0.0), (0.4, 0.0)]
     bundle = Bundle(
         cables=[cable, cable],
-        spacers=[twin_spacer(s=1./2, k_n = 0.0, c_n=0.0, k_b=5.0e4, c_b=106.0,
+        spacers=[twin_spacer(s=1./2, k_n = 0.0, c_n=0.0, k_b=5.0e4, c_b=106.0, m = 0.5,
                              is_2d = True, delta_n=0.0, delta_b=0.0, j_b=362.8, j_t=362.8, width=0.0325, l0 = 0.4)],
         geometry=geometry,
     )
@@ -69,7 +69,7 @@ def run() -> None:
         dt=2.0e-4,
         dr=2.0e-2,
         los=los,
-        pp=False,)
+        pp=True,)
 
     ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
 
@@ -107,7 +107,6 @@ def run() -> None:
     zeros_state = [np.zeros_like(s_grid), np.zeros_like(s_grid)]
   
     
-    print("ds = ", ds)
     results_dir = "results"
     os.makedirs(results_dir, exist_ok=True)
 
@@ -213,10 +212,10 @@ def run() -> None:
     axes_force[-1].set_xlabel("Time [s]")
 
     fig_disp.tight_layout()
-    fig_disp.savefig(os.path.join(results_dir, "displacements_all_positions_f2.png"), dpi=300)
+    fig_disp.savefig(os.path.join(results_dir, "displacements_all_positions_f2_masse_0.5.png"), dpi=300)
 
     fig_force.tight_layout()
-    fig_force.savefig(os.path.join(results_dir, "forces_all_positions_f2.png"), dpi=300)
+    fig_force.savefig(os.path.join(results_dir, "forces_all_positions_f2_sans_masse_0.5.png"), dpi=300)
 
     plt.show()
 

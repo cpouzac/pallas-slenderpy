@@ -55,7 +55,7 @@ class SpacerEdge:
     c_b : float
         Translational damping (N.s/m), in the normal direction.
     m: float
-        Linear mass of the spacer.
+        Mass of the spacer (kg).
     is_2d: bool, optional
         Inicates if the SpacerEdge is 2D or not.
         Default is False.
