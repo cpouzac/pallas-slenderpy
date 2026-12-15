@@ -28,20 +28,11 @@ def _aster570():
         mass=1.57,
         diameter=0.031,
         EA=3.76e07,
-        length=240.0,
+        spanlength=240.0,
         tension=3.7e04,
         h=0.0,
     )
 
-def _cable_comp():
-    return Cable(
-        mass=1.57,
-        diameter=0.031,
-        EA=3.76e07,
-        length=10.0,
-        tension=3.7e04,
-        h=0.0,
-    )
 
 
 
@@ -52,14 +43,15 @@ def _cable_comp():
 
 def run() -> None:
     cable = _aster570()
-    m_spacer = 137.1
+    width = 0.035
+    m_spacer = 4.8/(2*width)
     bundle = Bundle(
         cables=[cable, cable],
-        spacers=[twin_spacer(s=0.5, k_n=5.0e4, c_n=200.0, k_b=5.0e4, c_b=200.0, m = m_spacer,
-                             is_2d = True, delta_n=0.0, delta_b=0.0, j_b=2000, j_t=2000, width=0.050, l0 = 0.4)],
+        spacers=[twin_spacer(s=0.5, k_n=0.0, c_n=0.0, k_b=5.0e4, c_b=200.0, m = m_spacer,
+                             is_2d = True, delta_n=0.0, delta_b=0.0, j_b=200.0, j_t=200.0, width=width, l0 = 0.4)],
     )
 
-    ns = 321
+    ns = 91
     is_uniform = False
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
@@ -97,13 +89,13 @@ def run() -> None:
     # Dirichlet boundary condition of the solver.
     bump[0] = 0.0
     bump[-1] = 0.0
-    ic = InitialConditions(un=[bump, np.zeros(ns)])
+    ic = InitialConditions(ub=[bump, np.zeros(ns)])
 
     res = bundle.solve(spacer_data, ds, ns, params, force=None, zt=0.0, initial_conditions=ic)
 
     t_axis = np.asarray(res.lot())
-    un0 = res.data["un_0"].values  # shape (nt, n_los)
-    un1 = res.data["un_1"].values
+    un0 = res.data["ub_0"].values  # shape (nt, n_los)
+    un1 = res.data["ub_1"].values
 
     rms0 = np.sqrt(np.mean(un0**2, axis=1))
     rms1 = np.sqrt(np.mean(un1**2, axis=1))
@@ -124,12 +116,12 @@ def run() -> None:
     ax_map.axvline(s_phys[-1], color="k", lw=1.2)
     ax_map.set_xlabel("s [m]   (cable 0  |  cable 1)")
     ax_map.set_ylabel("time [s]")
-    ax_map.set_title("normal displacement, cable 0 (left) | cable 1 (right)")
+    ax_map.set_title("binormal displacement, cable 0 (left) | cable 1 (right)")
 
     ax_rms.plot(t_axis, rms0 * 1e3, label="cable 0 (excited)", color="C0")
     ax_rms.plot(t_axis, rms1 * 1e3, label="cable 1 (passive)", color="C1")
     ax_rms.set_xlabel("time [s]")
-    ax_rms.set_ylabel("RMS normal displacement [mm]")
+    ax_rms.set_ylabel("RMS binormal displacement [mm]")
     ax_rms.set_title("Energy transfer through the central spacer")
     ax_rms.legend()
     ax_rms.grid(True, alpha=0.3)
@@ -142,8 +134,8 @@ def run() -> None:
     plt.show()
 
 
-# if __name__ == "__main__":
-#     run()
+if __name__ == "__main__":
+    run()
 
 
 

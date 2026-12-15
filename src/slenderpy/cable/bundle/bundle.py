@@ -302,7 +302,9 @@ class Bundle:
         FN = np.zeros((n_out, nc, ns))
         FB = np.zeros((n_out, nc, ns))
 
-        sags = self.static_shape(s, ds, m_tot)
+        sags = []
+        for c in self.cables:
+            sags.append(c.static_shape(s))
 
         res.start_timer()
 
@@ -672,7 +674,10 @@ def _utef(
 
     Faithful reimplementation of _cable_utils.utef.
     """
-    mr = 1.0 if mass_ratio is None else mass_ratio
+    if mass_ratio is None:
+        mr = 1.0  
+    else:
+        mr = mass_ratio
     h = -mr / vt2 * un + 0.5 * ((C @ un) ** 2 + (C @ ub) ** 2)
     H = 0.5 * (h[:-1] + h[1:]) * ds
     ut = np.sum(H) * s - np.cumsum(np.concatenate(([0.0], H)))
