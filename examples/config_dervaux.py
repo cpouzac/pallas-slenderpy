@@ -42,7 +42,7 @@ def run() -> None:
     geometry = [(0.0, 0.0), (0.4, 0.0)]
     bundle = Bundle(
         cables=[cable, cable],
-        spacers=[twin_spacer(s=1./2, k_n = 0.0, c_n=0.0, k_b=5.0e4, c_b=106.0, m = 0.0,
+        spacers=[twin_spacer(s=1./2, k_n = 0.0, c_n=0.0, k_b=5.0e4, c_b=106.0,
                              is_2d = True, delta_n=0.0, delta_b=0.0, j_b=362.8, j_t=362.8, width=0.0325, l0 = 0.4)],
         geometry=geometry,
     )
@@ -65,19 +65,19 @@ def run() -> None:
     params = simulation.Parameters(
         ns=ns,
         t0=0.0,
-        tf=200.0,
-        dt=2.0e-3,
+        tf=50.0,
+        dt=2.0e-4,
         dr=2.0e-2,
         los=los,
-        pp=True,)
+        pp=False,)
 
     ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
 
-    force_motor = PointExcitation(frequency = 3.24,
+    force_motor = PointExcitation(frequency = 5.0,
         amplitude = 80.0,
         position = 1./L,
         t_start = 0.0,
-        t_end = 200.0,
+        t_end = 50.0,
         axe = 0,
         nc = 2,
         c = 0,
@@ -107,6 +107,7 @@ def run() -> None:
     zeros_state = [np.zeros_like(s_grid), np.zeros_like(s_grid)]
   
     
+    print("ds = ", ds)
     results_dir = "results"
     os.makedirs(results_dir, exist_ok=True)
 
@@ -141,7 +142,7 @@ def run() -> None:
         ax_f = axes_force[idx]
         ax_f.plot(t_axis, force1, label=f"Binormal force at {pos} (cable 1)")
         ax_f.plot(t_axis, force2, label=f"Binormal force at {pos} (cable 2)")
-        ax_f.set_ylabel("Force [N]")
+        ax_f.set_ylabel("Force [N/m]")
         ax_f.grid(True, alpha=0.3)
         ax_f.legend()
 
@@ -212,10 +213,10 @@ def run() -> None:
     axes_force[-1].set_xlabel("Time [s]")
 
     fig_disp.tight_layout()
-    fig_disp.savefig(os.path.join(results_dir, "displacements_all_positions_f2_masse_0_f_3.34.png"), dpi=300)
+    fig_disp.savefig(os.path.join(results_dir, "displacements_all_positions_f2.png"), dpi=300)
 
     fig_force.tight_layout()
-    fig_force.savefig(os.path.join(results_dir, "forces_all_positions_f2_sans_masse_0_f_3.24.png"), dpi=300)
+    fig_force.savefig(os.path.join(results_dir, "forces_all_positions_f2.png"), dpi=300)
 
     plt.show()
 
