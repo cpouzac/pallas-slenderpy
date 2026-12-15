@@ -132,29 +132,6 @@ class Bundle:
         return len(self.cables)
 
 
-    def static_shape(
-    self,
-    s: np.ndarray,
-    ds: np.ndarray,
-    m_tot: np.ndarray,
-    ) -> list[np.ndarray]:
-        """
-        Static vertical shape of each cable on mesh s, including spacer weights.
-        """
-        ds_node = 0.5 * (ds[:-1] + ds[1:])
-        sags = []
-        for i, c in enumerate(self.cables):
-            y_i = c.static_shape(s).copy()
-            m_sp_interior = m_tot[i, 1:-1] - c.mass
-            for idx in np.nonzero(m_sp_interior)[0]:
-                s_p = s[idx + 1]
-                M_p = m_sp_interior[idx] * c.length * ds_node[idx]
-                y_i -= (M_p * c.g * c.length / c.tension) * np.where(
-                    s <= s_p, s * (1.0 - s_p), s_p * (1.0 - s))
-            sags.append(y_i)
-        return sags
-
-
     def solve(
         self, spacer_data, ds, ns,
         parameters: simulation.Parameters,

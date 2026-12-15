@@ -202,6 +202,8 @@ def twin_spacer(s: float, k_n: float, c_n: float, k_b: float, c_b: float, m: flo
         Translational stiffness (N/m), in the normal direction.
     c_b : float
         Translational damping (N.s/m), in the normal direction.
+    m: float
+        Mass of the spacer (kg).
     j_t : float
         Angular stiffness of the restoring moment about vertical direction, in N/rad.
     j_b : float
