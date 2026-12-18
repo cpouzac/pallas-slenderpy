@@ -806,6 +806,9 @@ def _assemble_with_spacers(
         idx_R = sp_d.get("interior_idx_right")
         if idx_R is None:
             idx_R = idx_L
+        
+        full_L = idx_L + 1
+        full_R = idx_R + 1
 
         for e in sp_d["edges"]:
             i = e["i"]
