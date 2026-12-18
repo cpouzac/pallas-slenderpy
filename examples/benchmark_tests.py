@@ -8,6 +8,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from scipy import signal
 
+
 from slenderpy import simulation
 from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
 from slenderpy.cable.bundle.cable import Cable
@@ -98,13 +99,12 @@ def run_case(
 
     if folder == "2D_vibrations_libres":
 
-        s_centre = 0.50
-        sigma = 0.05
-        bump = 1 * np.exp(-((np.concatenate((np.array([0.0]), np.cumsum(ds))) - s_centre) ** 2) / (2.0 * sigma**2))
-      
-        bump[0] = 0.0
-        bump[-1] = 0.0
-        ic = InitialConditions(ub=[bump, bump])
+        s_grid = np.concatenate((np.array([0.0]), np.cumsum(ds)))
+        h_init = 0.01  
+        tri = np.where(s_grid <= 0.5, h_init * 2.0 * s_grid, h_init * 2.0 * (1.0 - s_grid))
+        tri[0] = 0.0
+        tri[-1] = 0.0
+        ic = InitialConditions(ub=[tri, tri])
 
     else:
         ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
@@ -172,12 +172,9 @@ def run_case(
     if folder == "2D_vibrations_libres":
         i_max = np.argmax(np.max(np.abs(ub0), axis=0))
         z = ub0[:, i_max] - np.mean(ub0[:, i_max])
+       
+        T=0.6004
 
-        idx = np.where((z[:-1] <= 0) & (z[1:] > 0))[0]
-        t_cross = t_axis[idx] - z[idx] * (t_axis[idx + 1] - t_axis[idx]) / (z[idx + 1] - z[idx])
-
-        T = np.mean(np.diff(t_cross))
-        print(f"Période temporelle : {T:.4f} s (f = {1/T:.4f} Hz)")
         n_steps = 8
         times = np.linspace(0.0, T, n_steps + 1)
         colors = plt.cm.viridis(np.linspace(0, 1, len(times)))
@@ -204,6 +201,35 @@ def run_case(
         ax.set_ylabel("Déplacement ub [m]")
         ax.grid(True, alpha=0.3)
         ax.legend(loc="upper right", ncol=2, fontsize="small")
+
+
+        multiples = [0, 1, 2, 3, 10]
+        colors_per = plt.cm.plasma(np.linspace(0.0, 0.85, len(multiples)))
+        styles = ["-", "--", "-.", ":", (0, (3, 1, 1, 1))]
+
+        fig_per, ax_per = plt.subplots(figsize=(10, 6))
+
+        for mult, color, ls in zip(multiples, colors_per, styles):
+            t_target = mult * T
+            if t_target > t_axis[-1]:
+                print(f"Attention : t = {mult}T ({t_target:.2f} s) dépasse tf ({t_axis[-1]:.2f} s)")
+                continue
+
+            i_t = int(np.argmin(np.abs(t_axis - t_target)))
+            t_actual = t_axis[i_t]
+            lbl = "t = 0" if mult == 0 else f"t = {mult}T ({t_actual:.2f} s)"
+
+            ax_per.plot(los_arr, ub0[i_t, :], ls=ls, color=color, lw=1.6, label=f"{lbl} (Cable 1)")
+            ax_per.plot(los_arr, ub1[i_t, :], ls=ls, color=color, lw=1.0, alpha=0.5)
+
+        ax_per.set_title("Évolution sur plusieurs périodes : t = 0, T, 2T, 3T, 10T")
+        ax_per.set_xlabel("Position le long du câble [m]")
+        ax_per.set_ylabel("Déplacement ub [m]")
+        ax_per.grid(True, alpha=0.3)
+        ax_per.legend(loc="upper right", fontsize="small")
+        fig_per.tight_layout()
+        fig_per.savefig(os.path.join(out_dir, f"periodes_{case_name}.png"), dpi=300)
+        plt.close(fig_per)
 
     else:
    
@@ -275,12 +301,11 @@ def run_case(
 # PART 1 : NO MASS (GEORGI)
 # =============================================================================
 
-def run_1C_selectivite_force() -> None:
+def run_1A_selectivite_force() -> None:
     """
-    1C (+ 1A) : Modes en phase (1.66 Hz) et en opposition (3.24 Hz)
-    selon la symétrie de la force (1 câble, 2 même sens, 2 sens opposés).
+    Modes en phase (1.66 Hz) et en opposition (1.66 Hz)
     """
-    folder = "1C_selectivite_force"
+    folder = "1A_selectivite_force"
     target_s = [0.25, 0.75]
     labels = ["Mid-subspan 1 (s=0.25)", "Mid-subspan 2 (s=0.75)"]
 
@@ -302,16 +327,15 @@ def run_1C_selectivite_force() -> None:
                 tf=50.0,
                 target_s=target_s,
                 pos_labels=labels,
-                f_max_fft=8.0,
-            )
+                f_max_fft=8.0,)
 
 
-def run_1E_amortissement() -> None:
+def run_1B_amortissement() -> None:
     """
-    1E : Comparaison sans amortissement (zt=0) vs avec amortissement (zt=0.02)
-    près du mode 3 en phase (f3 = 4.987 Hz, excitation à 5.01 Hz).
+    Comparaison sans amortissement (zt=0) et avec amortissement (zt=0.02)
+    près du mode 3 en phase (f3 = 4.987 Hz, excitation à 5.01 Hz)
     """
-    folder = "1E_amortissement"
+    folder = "1B_amortissement"
     for zt_val, tag in ((0.0, "non_amorti_zt0"), (0.02, "amorti_zt002")):
         run_case(
             folder=folder,
@@ -328,12 +352,12 @@ def run_1E_amortissement() -> None:
         )
 
 
-def run_1F_battements() -> None:
+def run_1C_battements() -> None:
     """
-    1F : Battements sans amortissement (zt=0) autour de f3 = 4.985 Hz.
-    df = 0.02 Hz (f_d = 5.007 Hz, T_beat ~ 50 s) vs df = 0.04 Hz (f_d = 5.027 Hz, T_beat ~ 25 s).
+    Battements sans amortissement (zt=0) autour de f3 = 4.985 Hz
+    df = 0.02 Hz (f_d = 5.005 Hz, T_beat = 50 s) et df = 0.04 Hz (f_d = 5.025 Hz, T_beat = 25 s).
     """
-    folder = "1F_battements"
+    folder = "1C_battements"
     for freq_exc, tag in ((5.005, "df_002Hz"), (5.025, "df_004Hz")):
         run_case(
             folder=folder,
@@ -352,14 +376,12 @@ def run_1F_battements() -> None:
 
 # =============================================================================
 # PARTIE 2 : AVEC MASSE PONCTUELLE (GÓMEZ ET AL.)
-# Force identique sur les 2 câbles -> mouvement purement en phase (k_b ne travaille pas)
-# m_demi_portee = 31.4 kg par câble -> M = m correspond à m_spacer = 62.8 kg
 # =============================================================================
 
 def run_2A_modes_masse() -> None:
     """
-    2A : Pente continue (f2 = 3.33 Hz, inchangé, nœud à la masse)
-    vs pente discontinue (f1 = 1.14 Hz et f3 = 3.86 Hz, abaissés, la masse oscille).
+    Pente continue (f2 = 3.33 Hz, inchangé, noeud à la masse)
+    et pente discontinue (f1 = 1.66 Hz : sans masse et avec masse. f1 abaissée, la masse oscille.)
     """
     folder = "2A_modes_masse"
     target_s = [0.25, 0.5]
@@ -385,12 +407,12 @@ def run_2A_modes_masse() -> None:
             f_max_fft=8.0,)
 
 
-def run_2C_entre_deux_modes() -> None:
+def run_2B_entre_deux_modes() -> None:
     """
-    2C : Excitation non centrée (x=1 m) à f_d = 3.60 Hz, entre f2 = 3.33 Hz et f3 = 3.86 Hz
+    Excitation non centrée (x=1 m) à f_d = 3.60 Hz, entre f2 = 3.33 Hz et f3 = 3.86 Hz
     pour M = m (m_spacer = 62.8 kg). Dissymétrie gauche (faible) / droite (forte).
     """
-    folder = "2C_entre_deux_modes"
+    folder = "2B_entre_deux_modes"
     run_case(
         folder=folder,
         case_name="m63_f360_asymetrie",
@@ -406,13 +428,12 @@ def run_2C_entre_deux_modes() -> None:
     )
 
 
-def run_2D_vibrations_libres() -> None:
+def run_2C_vibrations_libres() -> None:
     """
-    2D : Vibrations libres après une impulsion courte (0.05 s) au centre (s=0.5).
-    Comparaison m = 0 (périodique), M = m (62.8 kg) et M = 2m (125.6 kg) :
-    perte de périodicité et ralentissement.
+    Vibrations libres après lâché initialement le câble au centre (s=0.5).
+    Comparaison m = 0 et M = m (62.8 kg) 
     """
-    folder = "2D_vibrations_libres"
+    folder = "2C_vibrations_libres"
     for m_sp, tag in ((0.0, "libre_m0"), (62.8, "libre_M_egal_m")):
         run_case(
             folder=folder,
@@ -422,7 +443,7 @@ def run_2D_vibrations_libres() -> None:
             amp2=0.0,
             zt=0.0,
             m_spacer=m_sp,
-            tf=1.0,
+            tf=10.0,
             pos_exc=0.5,
             t_end_exc=0.05,
             target_s=[0.5],
@@ -433,12 +454,12 @@ def run_2D_vibrations_libres() -> None:
 
 def main() -> None:
 
-    # run_1C_selectivite_force()
-    # run_1E_amortissement()
-    # run_1F_battements()
-    # run_2A_modes_masse()
-    #run_2C_entre_deux_modes()
-    run_2D_vibrations_libres()
+    run_1A_selectivite_force()
+    run_1B_amortissement()
+    run_1C_battements()
+    run_2A_modes_masse()
+    run_2B_entre_deux_modes()
+    run_2C_vibrations_libres()
     print(f"\nTerminé : toutes les figures sont enregistrées dans '{RESULTS_ROOT}/'.")
 
 
