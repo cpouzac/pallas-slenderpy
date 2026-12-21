@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+import numpy as np
 
 from typing import Tuple
 
@@ -272,7 +273,7 @@ class Spacer:
             raise ValueError("All SpacerEdges within a Spacer must have the same dimension (= same is_2d value)")
 
         width_flags = [edge.width for edge in self.edges]
-        if len(set(edges_2d_flags)) > 1:
+        if len(set(width_flags)) > 1:
             raise ValueError("All SpacerEdges within a Spacer must have the same width")
 
 
@@ -335,6 +336,8 @@ class Bundle:
        
         self.cables = list(cables)
         self.spacers = list(spacers)
+        self.spans = list(spans)
+
         if geometry is None:
             self.geometry = [(0.0, 0.0) for _ in cables]
         else:

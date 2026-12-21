@@ -28,10 +28,10 @@ from slenderpy import _progress_bar as _spb
 from slenderpy import fd_utils as _fdm
 from slenderpy import simulation
 from slenderpy.components import Spacer
-from slenderpy.cable._model import _Geometry, _stretching, _geometry
+from slenderpy.cable._model import _Geometry, _stretching, _geometry, _to_global, _project
 from slenderpy.force.core import Force, ForceSum
-from slenderpy.cable.static import catenary
-
+from slenderpy.cable.static import catenary, shape
+from slenderpy._constant import _GRAVITY
 
 
 
@@ -58,451 +58,494 @@ class InitialConditions:
 
 
 
-    def solve(
-        bundle, spacer_data, ds, ns,
-        parameters: simulation.Parameters,
-        force: Optional[Callable] = None,
-        zt: float = 0.0,
-        initial_conditions: Optional[InitialConditions] = None) -> simulation.Results:
-        """Run the dynamic simulation.
+def solve(
+    bundle: Bundle,
+    ns: int,
+    parameters: simulation.Parameters,
+    is_uniform: bool,
+    force: Optional[Callable] = None,
+    zt: float = 0.0,
+    initial_conditions: Optional[InitialConditions] = None) -> List[simulation.Results]:
+    """Run the dynamic simulation.
 
-        Parameters
-        ----------
-        bundle: Bundle
-        spacer_data : sequence
-            Pre-processed spacer descriptors aligned on the spatial grid.
-        ds : numpy.ndarray
-            Normalized curvilinear grid spacings along the span (length ``ns - 1``).
-        ns : int
-            Number of spatial grid nodes.
-        parameters : slenderpy.simulation.Parameters
-            Simulation parameters.
-        force : Force, callable, or sequence of callables, optional
-            External force(s) following the ``slenderpy.force`` signature
-            ``force(x, t, y, z, vy, vz) -> (fy, fz)``, where ``x`` has shape
-            ``(ns,)`` (m), ``t`` is time (s), and ``y, z, vy, vz`` are 2D
-            global state arrays of shape ``(n_cables, ns)`` (m and m/s).
-            Returns force per unit length ``(fy, fz)`` (N/m), broadcastable
-            to ``(n_cables, ns)``. Accepts a single force (including sums
-            built with ``+``) or a tuple/list of forces. Default: zero force.
-        zt : float, optional
-            Modal viscous damping ratio, applied uniformly to all
-            sub-conductors. Default 0.
-        initial_conditions : InitialConditions, optional
-            Per-sub-conductor initial state. Default: zero everywhere.
+    Parameters
+    ----------
+    bundle: Bundle
+    ns : int
+        Number of spatial grid nodes.
+    parameters : slenderpy.simulation.Parameters
+        Simulation parameters.
+    is_uniform: bool
+        True for an uniform mesh.
+    force : Force, callable, or sequence of callables, optional
+        External force(s) following the ``slenderpy.force`` signature
+        ``force(x, t, y, z, vy, vz) -> (fy, fz)``, where ``x`` has shape
+        ``(ns,)`` (m), ``t`` is time (s), and ``y, z, vy, vz`` are 2D
+        global state arrays of shape ``(n_cables, ns)`` (m and m/s).
+        Returns force per unit length ``(fy, fz)`` (N/m), broadcastable
+        to ``(n_cables, ns)``. Accepts a single force (including sums
+        built with ``+``) or a tuple/list of forces. Default: zero force.
+    zt : float, optional
+        Modal viscous damping ratio, applied uniformly to all
+        sub-conductors. Default 0.
+    initial_conditions : InitialConditions, optional
+        Per-sub-conductor initial state. Default: zero everywhere.
 
-        Returns
-        -------
-        slenderpy.simulation.Results
-            Results object containing per-sub-conductor traces named
-            ``ut_i``, ``un_i``, ``ub_i`` (displacements, m) and ``ef_i``
-            (axial force, N). Additional metadata are stored in
-            ``res.data.attrs``:
+    Returns
+    -------
+    list of slenderpy.simulation.Results
+        One ``Results`` object per sub-conductor, containing global 3D
+        coordinates ``x``, ``y``, ``z`` (m) and dynamic axial tension
+        ``dtension`` (N). Each object also records its final global state
+        (``position`` and ``velocity`` of shape ``(3, ns)``) and stores
+        additional metadata in ``res.data.attrs``:
 
-            - ``ds`` : normalized curvilinear grid spacings,
-              shape ``(ns - 1,)``.
-            - ``FN`` : external normal force per unit length scaled by
-              span length ``L`` (N/m) at output steps, shape
-              ``(n_out, n_cables, ns)``.
-            - ``FB`` : external binormal force per unit length scaled by
-              span length ``L`` (N/m) at output steps, shape
-              ``(n_out, n_cables, ns)``.
-        """
+        - ``ds`` : normalized curvilinear grid spacings,
+        shape ``(ns - 1,)``.
+        - ``FN`` : external normal force scaled by cable length ``L_cb``
+        (N) at output steps, shape ``(n_out, ns)``.
+        - ``FB`` : external binormal force scaled by cable length ``L_cb``
+        (N) at output steps, shape ``(n_out, ns)``.
+    """
 
-        nc = bundle.nc
-        m_cb = [c.mass for c in bundle.cables]
-        g = bundle.cables[0].g
-        L_bd = bundle.spans[0].length
+    nc = bundle.nc
+    m_cb = np.array([c.mass for c in bundle.cables], dtype=float)
+    g = _GRAVITY
 
-        L_cb = np.zeros(len(bundle.cables))
-        for i in range(len(bundle.cables)):
-            geom = _geometry(bundle.conductor, span, max(ns, 201))
-            x = np.interp(s_nodes, geom.s, geom.x)
-            c_sh = catenary.shape(x, span.length, span.tension, span.sld, m, g)
-            L_cb[i] = catenary.length(lspan = L_bd,
-                            tension = bundle.spans[i].tension,
-                            sld = bundle.spans[i].sld,
-                            linm = m_cb[i],
-                            g = g,)
-           
+    L_cb = np.zeros(nc)
+    for i in range(nc):
+        L_cb[i] = catenary.length(bundle.spans[i].length, bundle.spans[i].tension, 
+                                    bundle.spans[i].sld, m_cb[i], g)
+
+    L_bd = float(np.mean(L_cb))
+    tAd = np.sqrt(L_bd / g)
+    uAd = L_bd / tAd
+    vt2 = np.array([bundle.spans[i].tension / (m_cb[i] * g * L_cb[i]) for i in range(nc)])
+    vl2 = np.array([bundle.cables[i].axial_stiffness / (m_cb[i] * g * L_cb[i]) for i in range(nc)])
+
+    spacer_data, ns, ds = _prepare_spacers(bundle, ns, L_bd, m_cb, g, tAd, is_uniform)
+    s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
+
+    geoms = []
+
+    for i in range(bundle.nc):
+        geom = _geometry(bundle.cables[i], bundle.spans[i], ns, s)
+        geoms.append(geom)
+        
     
-        tAd = np.sqrt(L_bd / g)
-        uAd = L_bd / tAd
-        vt2 = np.array([bundle.spans[i].tension / (m_cb[i] * g * L_cb[i]) for i in range(len(bundle.cables))])
-        vl2 = np.array([bundle.cables[i].axial_stiffness / (m_cb[i] * g * L_cb[i]) for i in range(len(bundle.cables))])
+    # Vector with linear masses
+    m_tot = np.repeat(m_cb[:, None], ns, axis=1)
+    for sp_d in spacer_data:
+        idx_L = sp_d["interior_idx_left"]
+        idx_R = sp_d.get("interior_idx_right")
+        if idx_R is None:
+            idx_R = idx_L
 
-        # Vector with linear masses
-        m_tot = np.repeat(m_cb[:, None], ns, axis=1)
-        for sp_d in spacer_data:
-            idx_L = sp_d["interior_idx_left"]
-            idx_R = sp_d.get("interior_idx_right")
-            if idx_R is None:
-                idx_R = idx_L
+        full_idx_left = idx_L + 1
+        full_idx_right = idx_R + 1
 
-            full_idx_left = idx_L + 1
-            full_idx_right = idx_R + 1
+        for e in sp_d["edges"]:
+            i = e["i"]
+            j = e["j"]
+            m_tot[i, full_idx_left] += e["m_lin_L"]
+            m_tot[j, full_idx_left] += e["m_lin_L"]
+            m_tot[i, full_idx_right] += e["m_lin_R"]
+            m_tot[j, full_idx_right] += e["m_lin_R"]
 
-            for e in sp_d["edges"]:
-                i = e["i"]
-                j = e["j"]
-                m_tot[i, full_idx_left] += e["m_lin_L"]
-                m_tot[j, full_idx_left] += e["m_lin_L"]
-                m_tot[i, full_idx_right] += e["m_lin_R"]
-                m_tot[j, full_idx_right] += e["m_lin_R"]
+    
+    mass_ratio = m_tot / m_cb[:, None]  
 
-        
-        mass_ratio = m_tot / m_cables[:, None]  
+    dpos_stat = np.zeros((nc, 3, ns), dtype=float)
+    for i in range(nc):
+        rhs_z = -(m_tot[i, :] - m_cb[i]) * g
+        pos_eq = shape.solve(
+            bundle.cables[i],
+            bundle.spans[i],
+            0.0,
+            rhs_z,
+            ns,
+            s=s,)
+        dpos_stat[i, 0, :] = pos_eq[0, :] - geoms[i].x
+        dpos_stat[i, 1, :] = pos_eq[1, :]
+        dpos_stat[i, 2, :] = pos_eq[2, :] - geoms[i].z
 
 
-        n = ns - 2
-        # Finite-difference operators shared across all cables:
-        # C : (ns, ns) first derivative; A : (n, n) second derivative
-        # with homogeneous Dirichlet boundary conditions
+    n = ns - 2
+    # Finite-difference operators shared across all cables:
+    # C : (ns, ns) first derivative; A : (n, n) second derivative
+    # with homogeneous Dirichlet boundary conditions
 
-        C = _fdm.d1M(ds)
-        A = _fdm.d2M(ds)
-        A_csr = A.tocsr()
-        Adiag0 = A.diagonal(k=0)
-        Adiag1 = A.diagonal(k=1)
-        Adiagm1 = A.diagonal(k=-1)
+    C = _fdm.d1M(ds)
+    A = _fdm.d2M(ds)
+    A_csr = A.tocsr()
+    Adiag0 = A.diagonal(k=0)
+    Adiag1 = A.diagonal(k=1)
+    Adiagm1 = A.diagonal(k=-1)
 
-        # Non-dimensional time stepping: ht = dt / 2 and
-        # tau = -ht**2 (implicit operator coefficient)
+    # Non-dimensional time stepping: ht = dt / 2 and
+    # tau = -ht**2 (implicit operator coefficient)
 
-        t = parameters.t0 / tAd
-        tf = parameters.tf / tAd
-        dt = (tf - t) / parameters.nt
-        ht = 0.5 * dt
-        tau = -(ht**2)
+    t = parameters.t0 / tAd
+    tf = parameters.tf / tAd
+    dt = (tf - t) / parameters.nt
+    ht = 0.5 * dt
+    tau = -(ht**2)
 
-        # Per-cable damping coefficient (z_i depends on vt2_i, which varies
-        # across cables when tensions differ)
-        z = -2.0 * np.pi * np.sqrt(vt2) * zt * ht
+    # Per-cable damping coefficient (z_i depends on vt2_i, which varies
+    # across cables when tensions differ)
+    z = -2.0 * np.pi * np.sqrt(vt2) * zt * ht
 
-        un = np.zeros((nc, ns))
-        ub = np.zeros((nc, ns))
-        vn = np.zeros((nc, ns))
-        vb = np.zeros((nc, ns))
-        if initial_conditions is not None:
-            _fill_initial(un, initial_conditions.un, scale=1.0 / L_bd)
-            _fill_initial(ub, initial_conditions.ub, scale=1.0 / L_bd)
-            _fill_initial(vn, initial_conditions.vn, scale=1.0 / uAd)
-            _fill_initial(vb, initial_conditions.vb, scale=1.0 / uAd)
-        s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
+    un = np.zeros((nc, ns))
+    ub = np.zeros((nc, ns))
+    vn = np.zeros((nc, ns))
+    vb = np.zeros((nc, ns))
+    if initial_conditions is not None:
+        _fill_initial(un, initial_conditions.un, scale=1.0 / L_bd)
+        _fill_initial(ub, initial_conditions.ub, scale=1.0 / L_bd)
+        _fill_initial(vn, initial_conditions.vn, scale=1.0 / uAd)
+        _fill_initial(vb, initial_conditions.vb, scale=1.0 / uAd)
+    
 
-        
-        lov: List[str] = []
-        for v in (*_VARS, "fn", "fb"):
-            for i in range(nc):
-                lov.append(f"{v}_{i}")
-        force_lov = [f"fn_{i}" for i in range(nc)] + [f"fb_{i}" for i in range(nc)]
-        lov_dims = tuple([2] * len(lov))
-        res = simulation.Results(
+    
+    names = ["x", "y", "z", "dtension"]
+    results = [simulation.Results(
             lot=parameters.time_vector_output().tolist(),
-            lov=lov,
-            lov_dims=lov_dims,
-            los=parameters.los,)
+            lov=names,
+            los=parameters.los,) for c in range(nc)]
 
-        res.data.attrs["ds"] = np.asarray(ds, dtype=float)
-        self._record(res, 0, s, ds, C, vt2, un, ub, mass_ratio)
-
-        if force is None:
-            force_tuple: Tuple[Callable, ...] = ()
-
-        
-        pb = _spb.generate(parameters.pp, parameters.nt, desc=__name__)
-
-        n_out = len(parameters.time_vector_output())
-        FN = np.zeros((n_out, nc, ns))
-        FB = np.zeros((n_out, nc, ns))
-
-        sags = []
-        for i in range(len(bundle.cables)):
-            geom = _geometry(bundle.conductor, bundle.spans, ns)
-            x = np.interp(s, geom.s, geom.x)
-            c_sh = catenary.shape(x, span.length, span.tension, span.sld, m, g)
-
-            sags.append(c.static_shape(s))
-
+    for res in results:
         res.start_timer()
 
-        
-        to_newtons = m_cables * g * L
+    _record(results, 0, s, ds, C, vt2, un, ub, L_bd, bundle, geoms, dpos_stat, mass_ratio)
+
+    pb = _spb.generate(parameters.pp, parameters.nt, desc=__name__)
+
+    n_out = len(parameters.time_vector_output())
+    FN = np.zeros((n_out, nc, ns))
+    FB = np.zeros((n_out, nc, ns))
 
     
+    if m_cb.shape != L_cb.shape:
+        raise ValueError(f"Masses and lengths arrays must have the same shape, got {m_cb.shape} and {L_cb.shape}.")
+        
+    to_newtons = m_cb * L_cb * g
 
-        for k in range(parameters.nt):
-            # Per-cable strain integral and effective wave-speed b_i
-            e_vals = np.empty(nc)
-            b = np.empty(nc)
-            for i in range(nc):
-                h_i = -mass_ratio[i, :] * un[i, :] / vt2[i] + 0.5 * (
-                    (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2)
-                e_vals[i] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
-                b[i] = vt2[i] + vl2[i] * e_vals[i]
+    if force is None:
+        total_forces: Optional[Callable] = None
+    elif callable(force):
+        total_forces = force
+    elif isinstance(force, (tuple, list)):
+        if not all(callable(f) for f in force):
+            raise TypeError("Every element in 'force' must be callable.")
+        if not force:
+            total_forces = None
+        elif len(force) == 1:
+            total_forces = force[0]
+        else:
+            total_forces = ForceSum(tuple(force))
+    else:
+        raise TypeError(
+            f"'force' must be None, a callable, or a sequence of callables, got {type(force).__name__}.")
+        
 
-            wave = vt2 + vl2 * e_vals
+    for k in range(parameters.nt):
+        # Per-cable strain integral and effective wave-speed b_i
+        e_vals = np.empty(nc)
+        b = np.empty(nc)
+        for i in range(nc):
+            h_i = -mass_ratio[i, :] * un[i, :] / vt2[i] + 0.5 * (
+                (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2)
+            e_vals[i] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
+            b[i] = vt2[i] + vl2[i] * e_vals[i]
 
-            cfl = np.sqrt(wave) * dt / max(ds)
-            cfl_max = np.max(cfl)
-            if cfl_max > 1:
-                raise ValueError(f"CFL number is {cfl_max:.3e} > 1 at step {k+1}: increase the number "
-                      "of time steps or decrease parameters.ns")
-            
-            # External force evaluated at the current state at t and t + dt
-            fn1, fn2, fb1, fb2 = _eval_force(force, s, t, dt, un, ub, 
-                                 vn, vb, tAd, L, uAd, m, g, self.geometry, sags)
+        wave = vt2 + vl2 * e_vals
 
-            Rvn = np.empty((nc, n))
-            Rvb = np.empty((nc, n))
-            for i in range(nc):
-                alpha_i = 1./mass_ratio[i, 1:-1]
-                Rvn[i, :] = (
-                    (dt * b[i]) * alpha_i * (A_csr @ (un[i, 1:-1] + 0.5 * ht * vn[i, 1:-1]))
-                    + (1.0 + alpha_i * z[i]) * vn[i, 1:-1]
-                    + ht * alpha_i * (fn1[i, 1:-1] + fn2[i, 1:-1])
-                    + dt * vl2[i] / vt2[i] * e_vals[i])
-                Rvb[i, :] = (
-                    (dt * b[i]) * alpha_i * (A_csr @ (ub[i, 1:-1] + 0.5 * ht * vb[i, 1:-1]))
-                    + (1.0 + alpha_i * z[i]) * vb[i, 1:-1]
-                    + ht * alpha_i * (fb1[i, 1:-1] + fb2[i, 1:-1]))
+        cfl = np.sqrt(wave) * dt / max(ds)
+        cfl_max = np.max(cfl)
+        if cfl_max > 1:
+            raise ValueError(f"CFL number is {cfl_max:.3e} > 1 at step {k+1}: increase the number "
+                    "of time steps or decrease parameters.ns")
+        
+        # External force evaluated at the current state at t and t + dt
+        fn1, fn2, fb1, fb2 = _eval_force(total_forces, s, t, dt, un, ub, 
+                                vn, vb, tAd, L_bd, uAd, m_cb, g, bundle.geometry, geoms, dpos_stat)
+
+        Rvn = np.empty((nc, n))
+        Rvb = np.empty((nc, n))
+        for i in range(nc):
+            alpha_i = 1./mass_ratio[i, 1:-1]
+            Rvn[i, :] = (
+                (dt * b[i]) * alpha_i * (A_csr @ (un[i, 1:-1] + 0.5 * ht * vn[i, 1:-1]))
+                + (1.0 + alpha_i * z[i]) * vn[i, 1:-1]
+                + ht * alpha_i * (fn1[i, 1:-1] + fn2[i, 1:-1])
+                + dt * vl2[i] / vt2[i] * e_vals[i])
+            Rvb[i, :] = (
+                (dt * b[i]) * alpha_i * (A_csr @ (ub[i, 1:-1] + 0.5 * ht * vb[i, 1:-1]))
+                + (1.0 + alpha_i * z[i]) * vb[i, 1:-1]
+                + ht * alpha_i * (fb1[i, 1:-1] + fb2[i, 1:-1]))
 
 
-            # Inject explicit half of spacer reactions into the RHS and
-            # assemble the implicit block matrix on the LHS
-            M_block, Rvn, Rvb = _assemble_with_spacers(
-                nc,
-                n,
-                z,
-                b,
-                tau,
-                dt,
-                ht,
-                Adiag0,
-                Adiag1,
-                Adiagm1,
-                A_csr,
-                spacer_data,
-                un,
-                ub,
-                vn,
-                vb,
-                Rvn,
-                Rvb,
-                1./mass_ratio,
-            )
+        # Inject explicit half of spacer reactions into the RHS and
+        # assemble the implicit block matrix on the LHS
+        M_block, Rvn, Rvb = _assemble_with_spacers(
+            nc,
+            n,
+            z,
+            b,
+            tau,
+            dt,
+            ht,
+            Adiag0,
+            Adiag1,
+            Adiagm1,
+            A_csr,
+            spacer_data,
+            un,
+            ub,
+            vn,
+            vb,
+            Rvn,
+            Rvb,
+            1./mass_ratio,)
 
-            # Solve jointly for v^{n+1} across all cables.
-            # State layout: [vn_0, vb_0, vn_1, vb_1, ...] of length 2*nc*n
-            rhs = np.empty(2 * nc * n)
-            for i in range(nc):
-                rhs[(2 * i) * n : (2 * i + 1) * n] = Rvn[i, :]
-                rhs[(2 * i + 1) * n : (2 * i + 2) * n] = Rvb[i, :]
-            sol = scipy.sparse.linalg.spsolve(M_block, rhs)
+        # Solve jointly for v^{n+1} across all cables.
+        # State layout: [vn_0, vb_0, vn_1, vb_1, ...] of length 2*nc*n
+        rhs = np.empty(2 * nc * n)
+        for i in range(nc):
+            rhs[(2 * i) * n : (2 * i + 1) * n] = Rvn[i, :]
+            rhs[(2 * i + 1) * n : (2 * i + 2) * n] = Rvb[i, :]
+        sol = scipy.sparse.linalg.spsolve(M_block, rhs)
 
-            # Newmark position update and state replacement
-            for i in range(nc):
-                vnb_i = sol[(2 * i) * n : (2 * i + 1) * n]
-                vbb_i = sol[(2 * i + 1) * n : (2 * i + 2) * n]
-                un[i, 1:-1] += ht * (vn[i, 1:-1] + vnb_i)
-                ub[i, 1:-1] += ht * (vb[i, 1:-1] + vbb_i)
-                vn[i, 1:-1] = vnb_i
-                vb[i, 1:-1] = vbb_i
+        # Newmark position update and state replacement
+        for i in range(nc):
+            vnb_i = sol[(2 * i) * n : (2 * i + 1) * n]
+            vbb_i = sol[(2 * i + 1) * n : (2 * i + 2) * n]
+            un[i, 1:-1] += ht * (vn[i, 1:-1] + vnb_i)
+            ub[i, 1:-1] += ht * (vb[i, 1:-1] + vbb_i)
+            vn[i, 1:-1] = vnb_i
+            vb[i, 1:-1] = vbb_i
 
-            t += dt
-            if k == 0:
-                FN[0, :, :] = fn1 * to_newtons[:, None]
-                FB[0, :, :] = fb1 * to_newtons[:, None]
+        t += dt
+        if k == 0:
+            FN[0, :, :] = fn1 * to_newtons[:, None]
+            FB[0, :, :] = fb1 * to_newtons[:, None]
 
-            if (k + 1) % parameters.rr == 0:
-                k_out = (k // parameters.rr) + 1
-                self._record(res, k_out, s, ds, C, vt2, un, ub, mass_ratio)
-                FN[k_out, :, :] = fn2 * to_newtons[:, None]
-                FB[k_out, :, :] = fb2 * to_newtons[:, None]
-                pb.update(parameters.rr)
+        if (k + 1) % parameters.rr == 0:
+            k_out = (k // parameters.rr) + 1
+            _record(results, k_out, s, ds, C, vt2, un, ub, L_bd, bundle, geoms, dpos_stat, mass_ratio)
+            FN[k_out, :, :] = fn2 * to_newtons[:, None]
+            FB[k_out, :, :] = fb2 * to_newtons[:, None]
+            pb.update(parameters.rr)
 
-        pb.close()
+    pb.close()
+
+    for i, res in enumerate(results):
         res.stop_timer()
 
-    
-        for i in range(nc):
-            for v in ("ut", "un", "ub"):
-                res.data[f"{v}_{i}"] *= L
-            res.data[f"ef_{i}"] *= self.cables[i].EA
-        
+        mr_i = mass_ratio[i, :]
+        ut_i, _ = _utef(un[i, :], ub[i, :], C, s, ds, vt2[i], mass_ratio=mr_i)
+        geom = geoms[i]
+        offset_y, offset_z = bundle.geometry[i]
+
+        pos_f = _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom) + dpos_stat[i]
+        pos_f[1] += offset_y
+        pos_f[2] += offset_z
+        vel_f = vn[i, :] * uAd * geom.en + vb[i, :] * uAd * geom.eb
+        res.set_state({"position": pos_f, "velocity": vel_f})
+
         res.data.attrs["ds"] = np.asarray(ds, dtype=float)
-        res.data.attrs["FN"] = FN
-        res.data.attrs["FB"] = FB
+        res.data.attrs["FN"] = FN[:, i, :]
+        res.data.attrs["FB"] = FB[:, i, :]
 
-        return res
+    return results
 
-    def _prepare_spacers(
-        self,
-        ds: np.ndarray,
-        L: float,
-        m: float,
-        g: float,
-        tAd: float,
-        is_uniform: bool,
-    ) -> Tuple[List[dict], int]:
-        """
-        Map spacer locations to grid indices and compute non-dimensional
-        coefficients per edge.
+    
+def _prepare_spacers(
+    bundle: Bundle,
+    ns: int,
+    L: float,
+    m_cb: np.ndarray,
+    g: float,
+    tAd: float,
+    is_uniform: bool,
+) -> Tuple[List[dict], int]:
+    """
+    Map spacer locations to grid indices and compute non-dimensional
+    coefficients per edge.
 
-        For 2D spacers on non-uniform meshes, the curvilinear grid spacing
-        array ``ds`` is adjusted locally so that spacer attachment points
-        coincide with grid nodes.
+    For 2D spacers on non-uniform meshes, the curvilinear grid spacing
+    array ``ds`` is adjusted locally so that spacer attachment points
+    coincide with grid nodes.
 
-        Parameters
-        ----------
-        ds : numpy.ndarray
-            Normalized curvilinear grid spacings (length ``ns - 1``).
-        L : float
-            Span length (m).
-        m : float
-            Linear mass per sub-conductor (kg/m).
-        g : float
-            Gravitational acceleration (m/s^2).
-        tAd : float
-            Characteristic time scale ``sqrt(L / g)`` (s).
-        is_uniform : bool
-            Whether the input spatial mesh is uniform.
+    Parameters
+    ----------
+    bundle: Bundle
+    ns : int
+        Number of points in the mesh.
+    L : float
+        Mean of the cables' length.
+    m_cb : np.ndarray
+        Linear masses of sub-conductors (kg/m).
+    g : float
+        Gravitational acceleration (m/s^2).
+    tAd : float
+        Characteristic time scale ``sqrt(L / g)`` (s).
+    is_uniform : bool
+        Whether the input spatial mesh is uniform.
 
-        Returns
-        -------
-        data : list of dict
-            Pre-processed spacer descriptors mirroring ``self.spacers``,
-            each holding interior node indices and non-dimensional edge
-            coefficients.
-        ns : int
-            Updated number of spatial grid nodes.
-        new_ds : numpy.ndarray
-            Updated normalized curvilinear grid spacings.
+    Returns
+    -------
+    data : list of dict
+        Pre-processed spacer descriptors mirroring ``self.spacers``,
+        each holding interior node indices and non-dimensional edge
+        coefficients.
+    ns : int
+        Updated number of spatial grid nodes.
+    new_ds : numpy.ndarray
+        Updated normalized curvilinear grid spacings.
 
-        New mesh can be plotted with plot_mesh_adaptation (from slenderpy.smulation): 
-        plot_mesh_adaptation(ds_old: np.ndarray, ds_new: np.ndarray, x_center: float, w_nd: float, case_name: str)
-        
-        """
-        ns = len(ds) + 1
-        data = []
-        new_ds = ds
-        for spacer in self.spacers:
-            if not self.is_2d:
-                # 1D spacer: nearest interior node
-                full_idx_left = int(round(spacer.s * (ns - 1)))
-                full_idx_right = full_idx_left
-                ds_local = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
-                w_dim = spacer.width
-                w_nd = w_dim / L
+    New mesh can be plotted with plot_mesh_adaptation (from slenderpy.smulation): 
+    plot_mesh_adaptation(ds_old: np.ndarray, ds_new: np.ndarray, x_center: float, w_nd: float, case_name: str)
+    
+    """
+    s = np.linspace(0.0, 1.0, ns)
+    ds = np.diff(s)
+
+    data = []
+    new_ds = ds
+    for spacer in bundle.spacers:
+        if not bundle.is_2d:
+            # 1D spacer: nearest interior node
+            full_idx_left = int(round(spacer.s * (ns - 1)))
+            full_idx_right = full_idx_left
+            ds_local = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
+            w_dim = spacer.width
+            w_nd = w_dim / L
+            new_ds = ds
+
+        elif is_uniform:
+            # 2D spacer on uniform mesh
+            w_nd = ds[0]
+            w_dim = w_nd * L
+            ds_local = w_nd
+            full_idx_left = int(spacer.s * (ns - 1))
+            full_idx_right = full_idx_left + 1
+            new_ds = ds
+
+        else:
+            # 2D spacer on irregular mesh
+            w_dim = spacer.width
+            w_nd = w_dim / L
+            ds_local = w_nd
+
+            x_left = spacer.s - w_nd / 2.0
+            x_right = spacer.s + w_nd / 2.0
+            coord_nodes = np.cumsum(ds)
+            idx_left = int(np.abs(coord_nodes - x_left).argmin())
+            idx_right = int(np.abs(coord_nodes - x_right).argmin())
+
+            if idx_left != idx_right:
+                ds[idx_left] += x_left - coord_nodes[idx_left]
+                ds[idx_left + 1] = w_nd
+                ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
                 new_ds = ds
 
-            elif is_uniform:
-                # 2D spacer on uniform mesh
-                w_nd = ds[0]
-                w_dim = w_nd * L
-                ds_local = w_nd
-                full_idx_left = int(spacer.s * (ns - 1))
-                full_idx_right = full_idx_left + 1
-                new_ds = ds
-
-            else:
-                # 2D spacer on irregular mesh
-                w_dim = spacer.width
-                w_nd = w_dim / L
-                ds_local = w_nd
-
-                x_left = spacer.s - w_nd / 2.0
-                x_right = spacer.s + w_nd / 2.0
-                coord_nodes = np.cumsum(ds)
-                idx_left = int(np.abs(coord_nodes - x_left).argmin())
-                idx_right = int(np.abs(coord_nodes - x_right).argmin())
-
-                if idx_left != idx_right:
-                    ds[idx_left] += x_left - coord_nodes[idx_left]
-                    ds[idx_left + 1] = w_nd
-                    ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
-                    new_ds = ds
-
-                    if (idx_left + 1) != idx_right:
-                        n_spacer = idx_right - (idx_left + 1)
-                        ns -= n_spacer
-                        new_ds = ds[:ns-1]
-                        ds = new_ds
-                else:
-                    new_ds = np.zeros(ns)
-                    ns += 1
-                    new_ds[:idx_left] = ds[:idx_left]
-                    new_ds[idx_left] = ds[idx_left] + x_left - coord_nodes[idx_left]
-                    new_ds[idx_left + 1] = w_nd
-                    new_ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
-                    new_ds[idx_left + 3 :] = ds[idx_left + 2 :]
+                if (idx_left + 1) != idx_right:
+                    n_spacer = idx_right - (idx_left + 1)
+                    ns -= n_spacer
+                    new_ds = ds[:ns-1]
                     ds = new_ds
+            else:
+                new_ds = np.zeros(ns)
+                ns += 1
+                new_ds[:idx_left] = ds[:idx_left]
+                new_ds[idx_left] = ds[idx_left] + x_left - coord_nodes[idx_left]
+                new_ds[idx_left + 1] = w_nd
+                new_ds[idx_left + 2] = coord_nodes[idx_right + 1] - x_right
+                new_ds[idx_left + 3 :] = ds[idx_left + 2 :]
+                ds = new_ds
 
-                full_idx_left = idx_left + 1
-                full_idx_right = idx_left + 2
+            full_idx_left = idx_left + 1
+            full_idx_right = idx_left + 2
 
-            interior_idx_left = full_idx_left - 1
-            interior_idx_right = full_idx_right - 1
-            if interior_idx_left < 0 or interior_idx_right >= ns - 2:
-                raise ValueError(
-                    f"Spacer at s={spacer.s} maps to or overlaps a boundary node"
-                    f"choose s strictly inside ]0, 1[."
-                )
-            ds_L = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
-            ds_R = 0.5 * (ds[full_idx_right - 1] + ds[full_idx_right])
-            ds_local = 0.5 * (ds_L + ds_R)
-            edges_nd = []
-            for e in spacer.edges:
-                k_scale = 4.0 * m * g *ds_local
-                c_scale = k_scale * tAd
-                j_scale = m * g * ds_local * (w_dim ** 2)
-                edges_nd.append({
-                        "i": e.i,
-                        "j": e.j,
-                        "K_nd_n": e.k_n / k_scale,
-                        "C_nd_n": e.c_n / c_scale,
-                        "K_nd_b": e.k_b / k_scale,
-                        "C_nd_b": e.c_b / c_scale,
-                        "delta_n": e.delta_n / L,
-                        "delta_b": e.delta_b / L,
-                        "J_b_nd": 0.0 if (not self.is_2d or e.j_b == 0.0) else e.j_b / j_scale,
-                        "J_t_nd": 0.0 if (not self.is_2d or e.j_t == 0.0) else e.j_t / j_scale,
-                        "width_nd": w_nd,
-                        "m_lin_L": (e.m / 4.0) / (L * ds_L),
-                        "m_lin_R": (e.m / 4.0) / (L * ds_R),
-                    })
-
-            data.append(
-                {
-                    "interior_idx_left": interior_idx_left,
-                    "interior_idx_right": interior_idx_right,
-                    "edges": edges_nd,
+        interior_idx_left = full_idx_left - 1
+        interior_idx_right = full_idx_right - 1
+        if interior_idx_left < 0 or interior_idx_right >= ns - 2:
+            raise ValueError(
+                f"Spacer at s={spacer.s} maps to or overlaps a boundary node"
+                f"choose s strictly inside ]0, 1[."
+            )
+        ds_L = 0.5 * (ds[full_idx_left - 1] + ds[full_idx_left])
+        ds_R = 0.5 * (ds[full_idx_right - 1] + ds[full_idx_right])
+        ds_local = 0.5 * (ds_L + ds_R)
+        edges_nd = []
+        
+        for e in spacer.edges:
+            m = 0.5 * float(m_cb[e.i] + m_cb[e.j])
+            k_scale = 4.0 * m * g *ds_local
+            c_scale = k_scale * tAd
+            j_scale = m * g * ds_local * (w_dim ** 2)
+            edges_nd.append({
+                    "i": e.i,
+                    "j": e.j,
+                    "K_nd_n": e.k_n / k_scale,
+                    "C_nd_n": e.c_n / c_scale,
+                    "K_nd_b": e.k_b / k_scale,
+                    "C_nd_b": e.c_b / c_scale,
+                    "delta_n": e.delta_n / L,
+                    "delta_b": e.delta_b / L,
+                    "J_b_nd": 0.0 if (not bundle.is_2d or e.j_b == 0.0) else e.j_b / j_scale,
+                    "J_t_nd": 0.0 if (not bundle.is_2d or e.j_t == 0.0) else e.j_t / j_scale,
+                    "width_nd": w_nd,
+                    "m_lin_L": (e.m / 4.0) / (L * ds_L),
+                    "m_lin_R": (e.m / 4.0) / (L * ds_R),
                 })
 
-        return data, ns, new_ds
+        data.append(
+            {
+                "interior_idx_left": interior_idx_left,
+                "interior_idx_right": interior_idx_right,
+                "edges": edges_nd,
+            })
+
+    return data, ns, new_ds
 
 
-    @staticmethod
-    def _record(
-        res: simulation.Results,
-        k: int,
-        s: np.ndarray,
-        ds: np.ndarray,
-        C: scipy.sparse.dia_matrix,
-        vt2: np.ndarray,
-        un: np.ndarray,
-        ub: np.ndarray,
-        mass_ratio: np.ndarray | None = None,
+
+def _record(
+    results: List[simulation.Results],
+    k: int,
+    s: np.ndarray,
+    ds: np.ndarray,
+    C: scipy.sparse.dia_matrix,
+    vt2: np.ndarray,
+    un: np.ndarray,
+    ub: np.ndarray,
+    L_bd: float,
+    bundle: Bundle,
+    geoms: List,
+    dpos_stat: np.ndarray,
+    mass_ratio: Optional[np.ndarray] = None,
     ) -> None:
-        nc = un.shape[0]
-        names = []
-        values = []
-        for i in range(nc):
-            mr_i = None if mass_ratio is None else mass_ratio[i, :]
-            ut_i, ef_i = _utef(un[i, :], ub[i, :], C, s, ds, vt2[i], mass_ratio=mr_i)
-            names.extend([f"ut_{i}", f"un_{i}", f"ub_{i}", f"ef_{i}"])
-            values.extend([ut_i, un[i, :], ub[i, :], ef_i])
-        res.update(k, s, names, values)
+    
+    names = ["x", "y", "z", "dtension"]
+
+    for i, res in enumerate(results):
+        mr_i = None if mass_ratio is None else mass_ratio[i, :]
+        ut_i, ef_i = _utef(un[i, :], ub[i, :], C, s, ds, vt2[i], mass_ratio=mr_i)
+
+        geom = geoms[i]
+        offset_y, offset_z = bundle.geometry[i]
+
+        pos = _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom) + dpos_stat[i]
+        x_i = pos[0]
+        y_i = pos[1] + offset_y
+        z_i = pos[2] + offset_z
+        dtension_i = bundle.cables[i].axial_stiffness * ef_i
+
+        fraction = geom.x / bundle.spans[i].length
+        res.update(k, fraction, names, [x_i, y_i, z_i, dtension_i])
+
 
 
 def _fill_initial(
@@ -524,7 +567,7 @@ def _fill_initial(
 
 
 def _eval_force(
-    force_tuple: Tuple[Callable, ...],
+    force: Optional[Callable],
     s: np.ndarray,
     t: float,
     dt: float,
@@ -535,10 +578,11 @@ def _eval_force(
     tAd: float,
     L: float,
     uAd: float,
-    m: float,
+    m: np.ndarray,
     g: float,
     geometry: List[Tuple[float, float]],
-    sags: List[np.ndarray]
+    geoms: List[Geometry],
+    dpos_stat: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
     Evaluate external forces at ``t`` and ``t + dt``.
@@ -552,30 +596,64 @@ def _eval_force(
         ``(n_cables, ns)`` in the normal and binormal directions at
         ``t`` and ``t + dt``.
     """
-    geom = np.asarray(geometry, dtype=float)
-    y = ub * L + geom[:, 0:1]   
-    z = un * L + geom[:, 1:2] + np.asarray(sags)
-    vy = vb * uAd
-    vz = vn * uAd
+    shape = un.shape
+    if force is None:
+        return (
+            np.zeros(shape, dtype=float),
+            np.zeros(shape, dtype=float),
+            np.zeros(shape, dtype=float),
+            np.zeros(shape, dtype=float),
+        )
+
+    nc = un.shape[0]
+    ns = un.shape[1]
+
+    y = np.empty((nc, ns), dtype=float)
+    z = np.empty((nc, ns), dtype=float)
+    vy = np.empty((nc, ns), dtype=float)
+    vz = np.empty((nc, ns), dtype=float)
+    zeros_t = np.zeros(ns, dtype=float)
+
+    for c in range(nc):
+        geom = geoms[c]
+        offset_y, offset_z = geometry[c]
+
+        pos_c = _to_global(zeros_t, un[c] * L, ub[c] * L, geom) + dpos_stat[c]
+        y[c] = pos_c[1] + offset_y
+        z[c] = pos_c[2] + offset_z
+
+        vel_c = vn[c] * uAd * geom.en + vb[c] * uAd * geom.eb
+        vy[c] = vel_c[1]
+        vz[c] = vel_c[2]
+
+    x = s * L
     t_dim = t * tAd
     tp_dim = (t + dt) * tAd
 
-    if force_tuple is not None:
-        total_forces = ForceSum(force_tuple)
-        fb1, fn1 = total_forces(s*L, t_dim, y, z, vy, vz)
-        fb2, fn2 = total_forces(s*L, tp_dim, y, z, vy, vz)
+    fy1, fz1 = force(x, t_dim, y, z, vy, vz)
+    fy2, fz2 = force(x, tp_dim, y, z, vy, vz)
 
-    else:
-        fb1, fn1, fb2, fn2 = 0.0, 0.0, 0.0, 0.0
+    fy1 = np.broadcast_to(np.asarray(fy1, dtype=float), (nc, ns))
+    fz1 = np.broadcast_to(np.asarray(fz1, dtype=float), (nc, ns))
+    fy2 = np.broadcast_to(np.asarray(fy2, dtype=float), (nc, ns))
+    fz2 = np.broadcast_to(np.asarray(fz2, dtype=float), (nc, ns))
 
-    scale = 1.0 / (m * g)
-    shape = un.shape
-    fn1_arr = np.broadcast_to(np.asarray(fn1, dtype=float) * scale, shape).copy()
-    fn2_arr = np.broadcast_to(np.asarray(fn2, dtype=float) * scale, shape).copy()
-    fb1_arr = np.broadcast_to(np.asarray(fb1, dtype=float) * scale, shape).copy()
-    fb2_arr = np.broadcast_to(np.asarray(fb2, dtype=float) * scale, shape).copy()
+    fn1 = np.empty((nc, ns), dtype=float)
+    fn2 = np.empty((nc, ns), dtype=float)
+    fb1 = np.empty((nc, ns), dtype=float)
+    fb2 = np.empty((nc, ns), dtype=float)
 
-    return fn1_arr, fn2_arr, fb1_arr, fb2_arr
+    for c in range(nc):
+        scale_c = 1.0 / (m[c] * g)
+        fn1_c, fb1_c = _project(fy1[c], fz1[c], geoms[c])
+        fn2_c, fb2_c = _project(fy2[c], fz2[c], geoms[c])
+
+        fn1[c] = fn1_c * scale_c
+        fb1[c] = fb1_c * scale_c
+        fn2[c] = fn2_c * scale_c
+        fb2[c] = fb2_c * scale_c
+
+    return fn1, fn2, fb1, fb2
 
 
 

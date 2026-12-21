@@ -32,6 +32,7 @@ from scipy.optimize import brentq
 from slenderpy._constant import _GRAVITY
 from slenderpy.cable import _model
 from slenderpy.components import Conductor, Span
+from slenderpy import fd_utils as _fdm
 
 
 def solve(
@@ -42,6 +43,7 @@ def solve(
     ns: int,
     tol: float = 1.0e-12,
     max_iter: int = 64,
+    s: np.ndarray | None = None,
 ) -> np.ndarray:
     """Static position of a cable under a load on top of its weight.
 
@@ -65,6 +67,9 @@ def solve(
     max_iter : int, optional
         Maximum number of iterations of the root finder, and of the doublings
         of the upper bracket. Default 64.
+    s : numpy.ndarray, optional
+        Normalized curvilinear grid nodes in ``[0, 1]`` of shape ``(ns,)``,
+        strictly increasing. If ``None`` (default), a uniform grid is used.
 
     Returns
     -------
@@ -92,7 +97,16 @@ def solve(
         raise ValueError(f"rhs_y and rhs_z must broadcast to ({ns},)") from error
 
     failed = np.full((3, ns), np.nan)
-    geom = _model._geometry(conductor, span, ns)
+    if s is None:
+        geom = _model._geometry(conductor, span, ns)
+        first, second = _model._operators(ns)
+    else:
+        s_arr = np.asarray(s, dtype=float)
+        ds = np.diff(s_arr)
+        geom = _model._geometry(conductor, span, ns, s_arr)
+        first = _fdm.d1M(ds)
+        second = _fdm.d2M(ds)
+
     length = geom.length
     weight = conductor.mass * _GRAVITY
     vt2 = span.tension / (weight * length)
@@ -101,7 +115,7 @@ def solve(
 
     fn, fb = _model._project(fy, fz, geom)
     fn, fb = fn / weight, fb / weight
-    first, second = _model._operators(ns)
+ 
     upper, diagonal, lower = (second.diagonal(k) for k in (1, 0, -1))
     banded = np.zeros((3, ns - 2))
     un = np.zeros(ns)
