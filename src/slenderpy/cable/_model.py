@@ -48,7 +48,7 @@ class _Geometry:
         return np.stack([self.x, np.zeros_like(self.x), self.z])
 
 
-def _geometry(conductor: Conductor, span: Span, ns: int) -> _Geometry:
+def _geometry(conductor: Conductor, span: Span, ns: int, s: np.ndarray | None = None,) -> _Geometry:
     """Build the equilibrium geometry and its local triad."""
     a = catenary._mechparam(span.tension, conductor.mass, g=_GRAVITY)
     length = catenary.length(
@@ -57,7 +57,10 @@ def _geometry(conductor: Conductor, span: Span, ns: int) -> _Geometry:
     # xm is half the catenary offset, ie the abscissa shift of the low point
     xm = 0.5 * (a * catenary._qfactor(length, span.sld) - span.length)
 
-    s = np.linspace(0.0, 1.0, ns)
+    if s is None:
+        s = np.linspace(0.0, 1.0, ns)
+    else: 
+        s = np.asarray(s, dtype=float)
     x = a * np.arcsinh(length * s / a + np.sinh(xm / a)) - xm
     # the two ends are exact by construction; keep them free of round-off
     x[0], x[-1] = 0.0, span.length

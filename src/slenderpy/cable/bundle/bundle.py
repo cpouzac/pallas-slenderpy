@@ -27,14 +27,10 @@ import matplotlib.patches as patches
 from slenderpy import _progress_bar as _spb
 from slenderpy import fd_utils as _fdm
 from slenderpy import simulation
-from slenderpy.cable.bundle.cable import Cable
-from slenderpy.cable.bundle.spacer import Spacer
-from slenderpy.cable._model import _Geometry, _stretching
+from slenderpy.components import Spacer
+from slenderpy.cable._model import _Geometry, _stretching, _geometry
 from slenderpy.force.core import Force, ForceSum
-
-
-
-
+from slenderpy.cable.static import catenary
 
 
 
@@ -60,80 +56,10 @@ class InitialConditions:
     vb: Optional[List[Optional[np.ndarray]]] = None
 
 
-class Bundle:
-    """
-    Nc sub-conductors integrated jointly under spacer coupling.
-
-    Parameters
-    ----------
-    cables : list of Cable
-        Sub-conductors (at least one). For the first
-        iteration all sub-conductors are also required to share the same
-        linear mass, so that Newton's third law on spacer reactions yields
-        symmetric non-dimensional coefficients. Lifting this restriction
-        is straightforward; see the assembly code.
-    spacers : list of Spacer
-        Spacer descriptors. May be empty (degenerate bundle = independent
-        cables).
-    geometry : list of (float, float), optional
-        Rest position offsets (y, z) in meters for every sub-conductor
-        Defaults is (0.0, 0.0) for every cable.
-
-    Attributes
-    ----------
-    is_2d: boolean
-        Inicates if the bundle spacers are 2D or not.
-    length_bundle: mean length of cables composing the bundle.
-    """
-
-    def __init__(self, cables: List[Cable], spacers: List[Spacer], 
-                geometry: List[Tuple[float, float]] | None = None,) -> None:
-        if len(cables) < 1:
-            raise ValueError("Bundle needs at least one cable")
-        m0 = cables[0].mass
-        for c in cables:
-            if not np.isclose(c.mass, m0):
-                raise ValueError(
-                    "all cables in a bundle must share the same linear mass "
-                    "(first iteration restriction; lift later if needed)"
-                )
-        for sp_ in spacers:
-            for e in sp_.edges:
-                if e.i >= len(cables) or e.j >= len(cables):
-                    raise ValueError(
-                        f"SpacerEdge references cable index out of range "
-                        f"(have {len(cables)} cables, edge has i={e.i}, j={e.j})"
-                    )
-        length_bundle = 0.0
-        for c in cables:
-            length_bundle += c.length
-        if len(cables) != 0:
-            length_bundle = length_bundle/len(cables) 
-        self.length_bundle = length_bundle 
-
-        self.cables = list(cables)
-        self.spacers = list(spacers)
-        if geometry is None:
-            self.geometry = [(0.0, 0.0) for _ in cables]
-        else:
-            if len(geometry) != len(cables) or any(len(pt) != 2 for pt in geometry):
-                raise ValueError(f"geometry must be a list of {len(cables)} (y, z) pairs")
-            self.geometry = [(float(y), float(z)) for y, z in geometry]
-        self.is_2d = False
-
-        if spacers:  
-            spacer_2d_flags = [sp.is_2d for sp in spacers]
-            if len(set(spacer_2d_flags)) > 1:
-                raise ValueError("All Spacers within a Bundle must have the same dimension (= same is_2d value)")
-            self.is_2d = spacer_2d_flags[0]
-
-    @property
-    def n_cables(self) -> int:
-        return len(self.cables)
 
 
     def solve(
-        self, spacer_data, ds, ns,
+        bundle, spacer_data, ds, ns,
         parameters: simulation.Parameters,
         force: Optional[Callable] = None,
         zt: float = 0.0,
@@ -142,6 +68,7 @@ class Bundle:
 
         Parameters
         ----------
+        bundle: Bundle
         spacer_data : sequence
             Pre-processed spacer descriptors aligned on the spatial grid.
         ds : numpy.ndarray
@@ -182,18 +109,30 @@ class Bundle:
               ``(n_out, n_cables, ns)``.
         """
 
-        nc = self.n_cables
-        L = self.length_bundle
-        m = self.cables[0].mass
-        g = self.cables[0].g
-        tAd = float(np.sqrt(L / g))
-        uAd = L / tAd
-        vt2 = np.array([cb.vt2 for cb in self.cables])
-        vl2 = np.array([cb.vl2 for cb in self.cables])
+        nc = bundle.nc
+        m_cb = [c.mass for c in bundle.cables]
+        g = bundle.cables[0].g
+        L_bd = bundle.spans[0].length
+
+        L_cb = np.zeros(len(bundle.cables))
+        for i in range(len(bundle.cables)):
+            geom = _geometry(bundle.conductor, span, max(ns, 201))
+            x = np.interp(s_nodes, geom.s, geom.x)
+            c_sh = catenary.shape(x, span.length, span.tension, span.sld, m, g)
+            L_cb[i] = catenary.length(lspan = L_bd,
+                            tension = bundle.spans[i].tension,
+                            sld = bundle.spans[i].sld,
+                            linm = m_cb[i],
+                            g = g,)
+           
+    
+        tAd = np.sqrt(L_bd / g)
+        uAd = L_bd / tAd
+        vt2 = np.array([bundle.spans[i].tension / (m_cb[i] * g * L_cb[i]) for i in range(len(bundle.cables))])
+        vl2 = np.array([bundle.cables[i].axial_stiffness / (m_cb[i] * g * L_cb[i]) for i in range(len(bundle.cables))])
 
         # Vector with linear masses
-        m_cables = np.array([c.mass for c in self.cables])
-        m_tot = np.repeat(m_cables[:, None], ns, axis=1)
+        m_tot = np.repeat(m_cb[:, None], ns, axis=1)
         for sp_d in spacer_data:
             idx_L = sp_d["interior_idx_left"]
             idx_R = sp_d.get("interior_idx_right")
@@ -212,7 +151,7 @@ class Bundle:
                 m_tot[j, full_idx_right] += e["m_lin_R"]
 
         
-        mass_ratio = m_tot / m_cables[:, None]  # (nc, ns)
+        mass_ratio = m_tot / m_cables[:, None]  
 
 
         n = ns - 2
@@ -245,13 +184,11 @@ class Bundle:
         vn = np.zeros((nc, ns))
         vb = np.zeros((nc, ns))
         if initial_conditions is not None:
-            _fill_initial(un, initial_conditions.un, scale=1.0 / L)
-            _fill_initial(ub, initial_conditions.ub, scale=1.0 / L)
+            _fill_initial(un, initial_conditions.un, scale=1.0 / L_bd)
+            _fill_initial(ub, initial_conditions.ub, scale=1.0 / L_bd)
             _fill_initial(vn, initial_conditions.vn, scale=1.0 / uAd)
             _fill_initial(vb, initial_conditions.vb, scale=1.0 / uAd)
         s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
-
-        
 
         
         lov: List[str] = []
@@ -280,7 +217,11 @@ class Bundle:
         FB = np.zeros((n_out, nc, ns))
 
         sags = []
-        for c in self.cables:
+        for i in range(len(bundle.cables)):
+            geom = _geometry(bundle.conductor, bundle.spans, ns)
+            x = np.interp(s, geom.s, geom.x)
+            c_sh = catenary.shape(x, span.length, span.tension, span.sld, m, g)
+
             sags.append(c.static_shape(s))
 
         res.start_timer()
