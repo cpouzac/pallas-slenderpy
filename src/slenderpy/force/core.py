@@ -26,6 +26,7 @@ import math
 import numbers
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Tuple, Union
 
 import numpy as np
 
@@ -34,10 +35,12 @@ from slenderpy.components import _check_positive
 
 _GRAVITY = _cst._GRAVITY
 
+
 def _check_finite(name: str, value: float) -> None:
     """Raise ValueError if value is not finite."""
     if not math.isfinite(value):
         raise ValueError(f"{name} must be finite, got {value}")
+
 
 def _check_bundle(nc: int | None, c: int | None = None) -> None:
     """Validate optional bundle parameters nc and c."""
@@ -46,9 +49,10 @@ def _check_bundle(nc: int | None, c: int | None = None) -> None:
             raise ValueError("c can only be set when nc is specified")
         return
     if not isinstance(nc, int) or nc < 1:
-        raise ValueError(f"nc must be an integer >= 1")
+        raise ValueError("nc must be an integer >= 1")
     if c is not None and (not isinstance(c, int) or not (0 <= c < nc)):
         raise ValueError(f"c must be an integer in [0, {nc - 1}]")
+
 
 def _as_pair(value) -> tuple[float, float] | None:
     """``(y, z)`` pair from a real or a 2-tuple of reals, None otherwise."""
@@ -61,7 +65,6 @@ def _as_pair(value) -> tuple[float, float] | None:
     ):
         return float(value[0]), float(value[1])
     return None
-
 
 
 class Force(ABC):
@@ -129,7 +132,7 @@ class Constant(Force):
     nc
         Optional: number of cables in the Bundle. Default is None (no Bundle).
     c
-        Optional: cable number on which the force is applied, if on a Bundle. 
+        Optional: cable number on which the force is applied, if on a Bundle.
         Default is None, the force is applied on every cable of the Bundle.
     """
 
@@ -149,7 +152,9 @@ class Constant(Force):
             return np.full_like(x, self.fy), np.full_like(x, self.fz)
 
         if self.c is None:
-            return np.full((self.nc, x.size), self.fy, dtype=float), np.full((self.nc, x.size), self.fz, dtype=float)
+            return np.full((self.nc, x.size), self.fy, dtype=float), np.full(
+                (self.nc, x.size), self.fz, dtype=float
+            )
 
         res_fz = np.zeros((self.nc, x.size), dtype=float)
         res_fz[self.c, :] = self.fz
@@ -209,7 +214,6 @@ class Gravity(Force):
     mass: float
     nc: int | None = None
 
-
     def __post_init__(self) -> None:
         _check_positive("mass", self.mass)
 
@@ -258,8 +262,8 @@ class PointExcitation(Force):
     c
         Optional: cable number on which the excitation is applied, if on a Bundle. Default is 0.
     L
-        Optionnal: cable length. If precised, the amplitude is adimensionned by L.
-    
+        Optionnal: cable length. If given, the amplitude is adimensionned by L.
+
     """
 
     frequency: float
@@ -271,7 +275,6 @@ class PointExcitation(Force):
     nc: int | None = None
     c: int = 0
     L: float | None = None
-
 
     def __post_init__(self) -> None:
         _check_positive("frequency", self.frequency)
@@ -310,7 +313,7 @@ class PointExcitation(Force):
                     fz[node] = self.amplitude * np.sin(phase) / self.L
                 else:
                     fy[node] = self.amplitude * np.sin(phase) / self.L
-        
+
         if self.nc is None:
             return fy, fz
 
@@ -319,8 +322,6 @@ class PointExcitation(Force):
         res_y = np.zeros((self.nc, x.size), dtype=fy.dtype)
         res_y[self.c, :] = fy
         return res_y, res_z
-
-
 
 
 @dataclass(frozen=True)
@@ -379,7 +380,7 @@ class AeroForceBundle(Force):
     def wu2018_coefs(
         y_over_d: Union[float, np.ndarray],
         z_over_d: Union[float, np.ndarray],
-        ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> Tuple[np.ndarray, np.ndarray]:
         """Drag and lift coefficients of a leeward cylinder behind a windward one.
 
         Parameters
@@ -415,8 +416,13 @@ class AeroForceBundle(Force):
         cd = _cst._WU_CD_A * (
             1.0 - np.exp(-_cst._WU_CD_a * z * z - _cst._WU_CD_b * (y - _cst._WU_CD_c))
         )
-        cl = _cst._WU_CL_A * z * np.exp(
-            -_cst._WU_CL_a * (z - _cst._WU_CL_b) * (z + _cst._WU_CL_b) - _cst._WU_CL_c * y
+        cl = (
+            _cst._WU_CL_A
+            * z
+            * np.exp(
+                -_cst._WU_CL_a * (z - _cst._WU_CL_b) * (z + _cst._WU_CL_b)
+                - _cst._WU_CL_c * y
+            )
         )
         return cd, cl
 
@@ -459,7 +465,9 @@ class AeroForceBundle(Force):
         eta = np.abs(z)
 
         # Drag
-        poly_xi_d = _cst._DIANA_CD_XI0 + _cst._DIANA_CD_XI1 * xi + _cst._DIANA_CD_XI2 * xi**2
+        poly_xi_d = (
+            _cst._DIANA_CD_XI0 + _cst._DIANA_CD_XI1 * xi + _cst._DIANA_CD_XI2 * xi**2
+        )
         poly_eta_d = (
             _cst._DIANA_CD_ETA0
             + _cst._DIANA_CD_ETA2 * eta**2
@@ -472,14 +480,17 @@ class AeroForceBundle(Force):
             (eta < _cst._DIANA_CD_ETA_MAX) & (np.abs(xi) < _cst._DIANA_CD_XI_SPLIT),
             case1_d,
             np.where(
-                (eta < _cst._DIANA_CD_ETA_MAX) & (np.abs(xi) >= _cst._DIANA_CD_XI_SPLIT),
+                (eta < _cst._DIANA_CD_ETA_MAX)
+                & (np.abs(xi) >= _cst._DIANA_CD_XI_SPLIT),
                 case2_d,
                 _cst._DIANA_CD_0,
             ),
         )
 
         # Lift
-        poly_xi_l = _cst._DIANA_CL_XI0 + _cst._DIANA_CL_XI1 * xi + _cst._DIANA_CL_XI2 * xi**2
+        poly_xi_l = (
+            _cst._DIANA_CL_XI0 + _cst._DIANA_CL_XI1 * xi + _cst._DIANA_CL_XI2 * xi**2
+        )
         poly_eta_l = (
             _cst._DIANA_CL_ETA2 * eta**2
             + _cst._DIANA_CL_ETA3 * eta**3
@@ -501,11 +512,11 @@ class AeroForceBundle(Force):
 
         return cd, cl
 
-
     def _wake_coefs(
         self,
         y_over_d: np.ndarray,
-        z_over_d: np.ndarray,) -> Tuple[np.ndarray, np.ndarray]:
+        z_over_d: np.ndarray,
+    ) -> Tuple[np.ndarray, np.ndarray]:
         if self.aero_model == "wu":
             return self.wu2018_coefs(y_over_d, z_over_d)
         if self.aero_model == "price":
@@ -522,7 +533,8 @@ class AeroForceBundle(Force):
         if y.ndim != 2 or y.shape[1] != x.size:
             raise ValueError(
                 f"AeroForceBundle expects 2D bundle state arrays of shape "
-                f"(nc, {x.size}), got {y.shape}")
+                f"(nc, {x.size}), got {y.shape}"
+            )
         if not (z.shape == vy.shape == vz.shape == y.shape):
             raise ValueError("y, z, vy, vz must all have the same shape (nc, ns)")
 
@@ -539,7 +551,7 @@ class AeroForceBundle(Force):
         if not np.any(valid_w):
             return fy, fz
 
-        w_norm_safe = np.where(valid_w, w_norm, 1.0)
+        w_norm = np.where(valid_w, w_norm, 1.0)
 
         # Determine, per cable i and per node, the closest upstream cable.
         upstream_idx = -np.ones((nc, x.size), dtype=int)
@@ -552,17 +564,12 @@ class AeroForceBundle(Force):
                     continue
                 dB = y[i] - y[j]
                 dN = z[i] - z[j]
-                y_rel = (dN * wN + dB * wB) / w_norm_safe
-                z_rel = (-dN * wB + dB * wN) / w_norm_safe
+                y_rel = (dN * wN + dB * wB) / w_norm
+                z_rel = (-dN * wB + dB * wN) / w_norm
                 yd = y_rel / self.diameter
                 zd = z_rel / self.diameter
 
-                in_wake = (
-                    valid_w
-                    & (yd > 0.0)
-                    & (yd <= 30.0)
-                    & (np.abs(zd) <= 6.0)
-                )
+                in_wake = valid_w & (yd > 0.0) & (yd <= 30.0) & (np.abs(zd) <= 6.0)
                 closer = in_wake & (y_rel < y_rel_min[i])
                 upstream_idx[i, closer] = j
                 y_rel_min[i, closer] = y_rel[closer]

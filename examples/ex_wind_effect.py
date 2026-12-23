@@ -10,175 +10,163 @@ a wind-tunnel experiment. The wake aerodynamic interaction is modeled using
 Price's coefficients.
 """
 
+import os
+
 import matplotlib.pyplot as plt
 import numpy as np
-import os
-import time
 from scipy import signal
-from pathlib import Path
-from scipy.fft import fft, fftfreq
+
 from slenderpy import simulation
-from slenderpy.force.wind import ConstantWind
-from slenderpy.force.core import AeroForceBundle
-from slenderpy.cable.bundle.bundle import Bundle, InitialConditions
-from slenderpy.cable.bundle.cable import Cable
-from slenderpy.cable.bundle.spacer import twin_spacer, Spacer, SpacerEdge
+from slenderpy.cable.bundle.bundle import solve
 from slenderpy.cable.frequency import _ip_frequencies, _op_frequencies
+from slenderpy.components import Bundle, Conductor, Span
+from slenderpy.force.core import AeroForceBundle
+from slenderpy.force.wind import ConstantWind
 
 
 def _cable():
-    return Cable(
+    return Conductor(
         mass=1.25,
-        diameter=3.e-2,
-        EA=2.9e07,
-        spanlength=45.0,
-        tension=1.58e04,
-        h=0.0,
+        diameter=3.0e-2,
+        axial_stiffness=2.9e07,
     )
 
 
+def _span():
+    return Span(
+        length=45.0,
+        tension=1.58e04,
+        sld=0.0,
+    )
 
 
 #########
 # EXEMPLE P58 SNEGOVSKIY : WIND EFFECT
 #########
 
+
 def run() -> None:
     cable = _cable()
+    span = _span()
 
-    geometry = [(0.0, -0.2), (10*3.e-2, -0.2-2.5*3.e-2)]
+    geometry = [(0.0, -0.2), (10 * 3.0e-2, -0.2 - 2.5 * 3.0e-2)]
 
     bundle = Bundle(
         cables=[cable, cable],
+        spans=[span, span],
         spacers=[],
-        geometry = geometry,
+        geometry=geometry,
     )
-
 
     ns = 45
     is_uniform = False
-    s = np.linspace(0.0, 1.0, ns)
-    ds = np.diff(s)
 
-    # Per-cable non-dimensionalisation. All cables share L, m, g 
-    L = bundle.cables[0].length
-    m = bundle.cables[0].mass
-    g = bundle.cables[0].g
-    tAd = float(np.sqrt(L / g))
-    uAd = L / tAd
-
-    # Spacer pre-processing: precompute interior-node index and non-dim
-    # coefficients per edge.
-    spacer_data, ns, ds = bundle._prepare_spacers(ds, L, m, g, tAd, is_uniform)
-    
-    los = np.linspace(0.0, 1.0, ns)[1:-1].tolist()
+    # Per-cable non-dimensionalisation. All cables share L, m, g
 
     params = simulation.Parameters(
         ns=ns,
         t0=0.0,
         tf=100.0,
-        dt=2.e-3,
-        dr=0.003,
-        los=los,
-        pp=False,
+        dt=2.0e-3,
+        dr=0.004,
+        pp=True,
     )
-
 
     # Wind setting
     my_wind = ConstantWind(speed=15.0)
 
     force_callback = AeroForceBundle(
-    diameter=0.03, 
-    wind=my_wind,         
-    aero_model="price",     
-    air_density=1.204
-)
+        diameter=0.03, wind=my_wind, aero_model="price", air_density=1.204
+    )
 
-    ic = InitialConditions(un=[np.zeros(ns), np.zeros(ns)])
+    ic = None
 
-    res = bundle.solve(spacer_data, ds, ns, params, force=(force_callback,), zt=0.0, initial_conditions=ic)
+    res1, res2 = solve(
+        bundle,
+        ns,
+        params,
+        is_uniform,
+        force=(force_callback,),
+        zt=0.0,
+        initial_conditions=ic,
+    )
 
     filename = "Exemple_Snegovskiy_p58"
     save_dir = "./results"
 
-
+    ds = res1.data.attrs["ds"]
+    s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
     # Data recuperation
-    t_axis = np.asarray(res.lot())
+    t_axis = np.asarray(res1.lot())
 
-    y1_full = res.data["ub_0"].values
-    z1_full = res.data["un_0"].values
-    y2_full = res.data["ub_1"].values
-    z2_full = res.data["un_1"].values
+    y1_full = res1.data["y"].values
+    z1_full = res1.data["z"].values
+    y2_full = res2.data["y"].values
+    z2_full = res2.data["z"].values
 
-  
-    los_arr = np.array(los)
-    iMidspan = np.abs(los_arr - 0.5).argmin()
-    print("milieu = ", los[iMidspan]*45)
-
+    iMidspan = np.abs(s - 0.5).argmin()
 
     y1 = y1_full[:, iMidspan]
     z1 = z1_full[:, iMidspan]
     y2 = y2_full[:, iMidspan]
     z2 = z2_full[:, iMidspan]
 
-    y_offset_cable1 = geometry[0][0]
-    z_offset_cable1 = geometry[0][1] 
-
-    y_offset_cable2 = geometry[1][0]
-    z_offset_cable2 = geometry[1][1] 
-
-
-
-
     # =========================================================
-    # FIGURE 1 : Orbites 
+    # FIGURE 1 : Orbites
     # =========================================================
     fig1 = plt.figure(figsize=[10, 6])
     fig1.suptitle(filename, fontsize=16)
     ax = fig1.add_subplot(111)
 
-    y1_norm = y1 + y_offset_cable1
-    z1_norm = z1 + z_offset_cable1
-    y2_norm = y2 + y_offset_cable2
-    z2_norm = z2 + z_offset_cable2
-    
+    y1_norm, z1_norm = y1, z1
+    y2_norm, z2_norm = y2, z2
 
-    ax.plot(y1_norm, z1_norm, 'r-', linewidth=1.0, label="cable 1 (windward)")
-    ax.plot(y2_norm, z2_norm, 'k-', linewidth=1.0, label="cable 2 (leeward)")
+    ax.plot(y1_norm, z1_norm, "r-", linewidth=1.0, label="cable 1 (windward)")
+    ax.plot(y2_norm, z2_norm, "k-", linewidth=1.0, label="cable 2 (leeward)")
 
     ax.set_xlabel("y (Out-of-plane)")
     ax.set_ylabel("z (In-plane)")
     ax.set_title("Subspan middle point Orbits")
-    
-  
-    ax.grid(True, linestyle=':', alpha=0.7)
-    ax.axis('equal') 
-    ax.legend(loc='best')
 
-    info_str = (f"wind speed: {my_wind.speed:.2f} m/s\n"
-                f"tension: {cable.tension} N\n"
-                f"EA: {cable.EA} N\n")
-    props = dict(boxstyle='round', facecolor='white', alpha=0.8)
-    ax.text(0.02, 0.02, info_str, transform=ax.transAxes, fontsize=10,
-            verticalalignment='bottom', bbox=props)
+    ax.grid(True, linestyle=":", alpha=0.7)
+    ax.axis("equal")
+    ax.legend(loc="best")
+
+    info_str = (
+        f"wind speed: {my_wind.speed:.2f} m/s\n"
+        f"tension: {span.tension} N\n"
+        f"EA: {cable.axial_stiffness} N\n"
+    )
+
+    props = dict(boxstyle="round", facecolor="white", alpha=0.8)
+    ax.text(
+        0.02,
+        0.02,
+        info_str,
+        transform=ax.transAxes,
+        fontsize=10,
+        verticalalignment="bottom",
+        bbox=props,
+    )
 
     fig1.tight_layout()
-    fig1.savefig(os.path.join(save_dir, f"{filename}_orbits.svg"), format="svg", bbox_inches="tight", dpi=300)
-
-
-
-
+    fig1.savefig(
+        os.path.join(save_dir, f"{filename}_orbits.svg"),
+        format="svg",
+        bbox_inches="tight",
+        dpi=300,
+    )
 
     # =========================================================
     # FIGURE 2 : Displacements and wind profile
     # =========================================================
 
     fig2 = plt.figure(figsize=[14, 10])
-    
+
     # Y displacement
     ax1 = fig2.add_subplot(311)
-    ax1.plot(t_axis, y1, 'r-', label="cable 1")
-    ax1.plot(t_axis, y2, 'b-', label="cable 2")
+    ax1.plot(t_axis, y1, "r-", label="cable 1")
+    ax1.plot(t_axis, y2, "b-", label="cable 2")
     ax1.set_xlabel("t [s]")
     ax1.set_ylabel("y [m] (Out-of-plane)")
     ax1.grid(True)
@@ -186,8 +174,8 @@ def run() -> None:
 
     # Z displacement
     ax2 = fig2.add_subplot(312)
-    ax2.plot(t_axis, z1, 'r-', label="cable 1")
-    ax2.plot(t_axis, z2, 'b-', label="cable 2")
+    ax2.plot(t_axis, z1, "r-", label="cable 1")
+    ax2.plot(t_axis, z2, "b-", label="cable 2")
     ax2.set_xlabel("t [s]")
     ax2.set_ylabel("z [m] (In-plane)")
     ax2.grid(True)
@@ -195,22 +183,29 @@ def run() -> None:
 
     # Wind profile
     ax3 = fig2.add_subplot(313)
-    wind_profile = np.full_like(t_axis, my_wind.speed) 
-    ax3.plot(t_axis, wind_profile, 'm.-')
+    wind_profile = np.full_like(t_axis, my_wind.speed)
+    ax3.plot(t_axis, wind_profile, "m.-")
     ax3.set_xlabel("t [s]")
     ax3.set_ylabel("wind speed [m/s]")
     ax3.grid(True)
 
     fig2.tight_layout()
-    fig2.savefig(os.path.join(save_dir, f"{filename}_time_series.svg"), format="svg", bbox_inches="tight", dpi=300)
-
+    fig2.savefig(
+        os.path.join(save_dir, f"{filename}_time_series.svg"),
+        format="svg",
+        bbox_inches="tight",
+        dpi=300,
+    )
 
     # =========================================================
     # FIGURE 3 : Spectral analysis (FFT)
     # =========================================================
-    f_theorique_y = _op_frequencies(cable.length, cable.tension, cable.h, cable.mass, n=1)[0]
-    f_theorique_z = _ip_frequencies(cable.length, cable.tension, cable.h, cable.mass, cable.EA, n=1)[0]
-
+    f_theorique_y = _op_frequencies(
+        span.length, span.tension, span.sld, cable.mass, n=1
+    )[0]
+    f_theorique_z = _ip_frequencies(
+        span.length, span.tension, span.sld, cable.mass, cable.axial_stiffness, n=1
+    )[0]
     print(f"Théorie Y (Out-of-plane) : {f_theorique_y:.3f} Hz")
     print(f"Théorie Z (In-plane)     : {f_theorique_z:.3f} Hz")
 
@@ -218,8 +213,7 @@ def run() -> None:
     n_pts = len(t_axis)
     freq = np.fft.rfftfreq(n_pts, d=dt_out)
 
- 
-    scale_fft = 2.0/n_pts
+    scale_fft = 2.0 / n_pts
 
     spectres = [
         (
@@ -285,12 +279,15 @@ def run() -> None:
 
     axes_fft[-1].set_xlabel("Frequency [Hz]")
     fig3.tight_layout()
-    fig3.savefig(os.path.join(save_dir, f"{filename}_fft.svg"), format="svg", bbox_inches="tight", dpi=300)
+    fig3.savefig(
+        os.path.join(save_dir, f"{filename}_fft.svg"),
+        format="svg",
+        bbox_inches="tight",
+        dpi=300,
+    )
 
     plt.show()
 
+
 if __name__ == "__main__":
     run()
-
-
-

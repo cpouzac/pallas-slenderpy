@@ -21,19 +21,23 @@ from typing import Callable, List, Optional, Tuple
 import numpy as np
 import scipy.sparse
 import scipy.sparse.linalg
-import matplotlib.pyplot as plt
-import matplotlib.patches as patches
 
 from slenderpy import _progress_bar as _spb
 from slenderpy import fd_utils as _fdm
 from slenderpy import simulation
-from slenderpy.components import Spacer
-from slenderpy.cable._model import _Geometry, _stretching, _geometry, _to_global, _project
-from slenderpy.force.core import Force, ForceSum
-from slenderpy.cable.static import catenary, shape
 from slenderpy._constant import _GRAVITY
-
-
+from slenderpy.cable._model import (
+    Conductor,
+    Span,
+    _Geometry,
+    _geometry,
+    _project,
+    _to_global,
+    _to_local,
+)
+from slenderpy.cable.static import catenary, shape
+from slenderpy.components import Bundle
+from slenderpy.force.core import ForceSum
 
 _VARS = ("ut", "un", "ub", "ef")
 
@@ -56,8 +60,6 @@ class InitialConditions:
     vb: Optional[List[Optional[np.ndarray]]] = None
 
 
-
-
 def solve(
     bundle: Bundle,
     ns: int,
@@ -65,7 +67,8 @@ def solve(
     is_uniform: bool,
     force: Optional[Callable] = None,
     zt: float = 0.0,
-    initial_conditions: Optional[InitialConditions] = None) -> List[simulation.Results]:
+    initial_conditions: Optional[InitialConditions] = None,
+) -> List[simulation.Results]:
     """Run the dynamic simulation.
 
     Parameters
@@ -114,14 +117,23 @@ def solve(
 
     L_cb = np.zeros(nc)
     for i in range(nc):
-        L_cb[i] = catenary.length(bundle.spans[i].length, bundle.spans[i].tension, 
-                                    bundle.spans[i].sld, m_cb[i], g)
+        L_cb[i] = catenary.length(
+            bundle.spans[i].length,
+            bundle.spans[i].tension,
+            bundle.spans[i].sld,
+            m_cb[i],
+            g,
+        )
 
     L_bd = float(np.mean(L_cb))
     tAd = np.sqrt(L_bd / g)
     uAd = L_bd / tAd
-    vt2 = np.array([bundle.spans[i].tension / (m_cb[i] * g * L_cb[i]) for i in range(nc)])
-    vl2 = np.array([bundle.cables[i].axial_stiffness / (m_cb[i] * g * L_cb[i]) for i in range(nc)])
+    vt2 = np.array(
+        [bundle.spans[i].tension / (m_cb[i] * g * L_cb[i]) for i in range(nc)]
+    )
+    vl2 = np.array(
+        [bundle.cables[i].axial_stiffness / (m_cb[i] * g * L_cb[i]) for i in range(nc)]
+    )
 
     spacer_data, ns, ds = _prepare_spacers(bundle, ns, L_bd, m_cb, g, tAd, is_uniform)
     s = np.concatenate((np.array([0.0]), np.cumsum(ds)))
@@ -131,8 +143,7 @@ def solve(
     for i in range(bundle.nc):
         geom = _geometry(bundle.cables[i], bundle.spans[i], ns, s)
         geoms.append(geom)
-        
-    
+
     # Vector with linear masses
     m_tot = np.repeat(m_cb[:, None], ns, axis=1)
     for sp_d in spacer_data:
@@ -152,8 +163,7 @@ def solve(
             m_tot[i, full_idx_right] += e["m_lin_R"]
             m_tot[j, full_idx_right] += e["m_lin_R"]
 
-    
-    mass_ratio = m_tot / m_cb[:, None]  
+    mass_ratio = m_tot / m_cb[:, None]
 
     dpos_stat = np.zeros((nc, 3, ns), dtype=float)
     for i in range(nc):
@@ -164,11 +174,11 @@ def solve(
             0.0,
             rhs_z,
             ns,
-            s=s,)
+            s=s,
+        )
         dpos_stat[i, 0, :] = pos_eq[0, :] - geoms[i].x
         dpos_stat[i, 1, :] = pos_eq[1, :]
         dpos_stat[i, 2, :] = pos_eq[2, :] - geoms[i].z
-
 
     n = ns - 2
     # Finite-difference operators shared across all cables:
@@ -200,23 +210,27 @@ def solve(
     vn = np.zeros((nc, ns))
     vb = np.zeros((nc, ns))
     if initial_conditions is not None:
-        _fill_initial(un, initial_conditions.un, scale=1.0 / L_bd)
-        _fill_initial(ub, initial_conditions.ub, scale=1.0 / L_bd)
-        _fill_initial(vn, initial_conditions.vn, scale=1.0 / uAd)
-        _fill_initial(vb, initial_conditions.vb, scale=1.0 / uAd)
-    
+        _fill_initial(un, initial_conditions.un, scale=1.0 / L_bd, s=s)
+        _fill_initial(ub, initial_conditions.ub, scale=1.0 / L_bd, s=s)
+        _fill_initial(vn, initial_conditions.vn, scale=1.0 / uAd, s=s)
+        _fill_initial(vb, initial_conditions.vb, scale=1.0 / uAd, s=s)
 
-    
     names = ["x", "y", "z", "dtension"]
-    results = [simulation.Results(
+    results = [
+        simulation.Results(
             lot=parameters.time_vector_output().tolist(),
             lov=names,
-            los=parameters.los,) for c in range(nc)]
+            los=s.tolist(),
+        )
+        for c in range(nc)
+    ]
 
     for res in results:
         res.start_timer()
 
-    _record(results, 0, s, ds, C, vt2, un, ub, L_bd, bundle, geoms, dpos_stat, mass_ratio)
+    _record(
+        results, 0, s, ds, C, vt2, un, ub, L_bd, bundle, geoms, dpos_stat, mass_ratio
+    )
 
     pb = _spb.generate(parameters.pp, parameters.nt, desc=__name__)
 
@@ -224,10 +238,21 @@ def solve(
     FN = np.zeros((n_out, nc, ns))
     FB = np.zeros((n_out, nc, ns))
 
-    
+    un_dim = np.zeros((n_out, nc, ns))
+    ub_dim = np.zeros((n_out, nc, ns))
+    un_dim[0, :, :] = un * L_bd
+    ub_dim[0, :, :] = ub * L_bd
+
+    VN = np.zeros((n_out, nc, ns))
+    VB = np.zeros((n_out, nc, ns))
+    VN[0, :, :] = vn * uAd
+    VB[0, :, :] = vb * uAd
+
     if m_cb.shape != L_cb.shape:
-        raise ValueError(f"Masses and lengths arrays must have the same shape, got {m_cb.shape} and {L_cb.shape}.")
-        
+        raise ValueError(
+            f"Masses and lengths arrays must have the same shape, got {m_cb.shape} and {L_cb.shape}."
+        )
+
     to_newtons = m_cb * L_cb * g
 
     if force is None:
@@ -245,8 +270,8 @@ def solve(
             total_forces = ForceSum(tuple(force))
     else:
         raise TypeError(
-            f"'force' must be None, a callable, or a sequence of callables, got {type(force).__name__}.")
-        
+            f"'force' must be None, a callable, or a sequence of callables, got {type(force).__name__}."
+        )
 
     for k in range(parameters.nt):
         # Per-cable strain integral and effective wave-speed b_i
@@ -254,7 +279,8 @@ def solve(
         b = np.empty(nc)
         for i in range(nc):
             h_i = -mass_ratio[i, :] * un[i, :] / vt2[i] + 0.5 * (
-                (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2)
+                (C @ un[i, :]) ** 2 + (C @ ub[i, :]) ** 2
+            )
             e_vals[i] = 0.5 * np.sum((h_i[:-1] + h_i[1:]) * ds)
             b[i] = vt2[i] + vl2[i] * e_vals[i]
 
@@ -263,27 +289,46 @@ def solve(
         cfl = np.sqrt(wave) * dt / max(ds)
         cfl_max = np.max(cfl)
         if cfl_max > 1:
-            raise ValueError(f"CFL number is {cfl_max:.3e} > 1 at step {k+1}: increase the number "
-                    "of time steps or decrease parameters.ns")
-        
+            raise ValueError(
+                f"CFL number is {cfl_max:.3e} > 1 at step {k + 1}: increase the number "
+                "of time steps or decrease parameters.ns"
+            )
+
         # External force evaluated at the current state at t and t + dt
-        fn1, fn2, fb1, fb2 = _eval_force(total_forces, s, t, dt, un, ub, 
-                                vn, vb, tAd, L_bd, uAd, m_cb, g, bundle.geometry, geoms, dpos_stat)
+        fn1, fn2, fb1, fb2 = _eval_force(
+            total_forces,
+            s,
+            t,
+            dt,
+            un,
+            ub,
+            vn,
+            vb,
+            tAd,
+            L_bd,
+            uAd,
+            m_cb,
+            g,
+            bundle.geometry,
+            geoms,
+            dpos_stat,
+        )
 
         Rvn = np.empty((nc, n))
         Rvb = np.empty((nc, n))
         for i in range(nc):
-            alpha_i = 1./mass_ratio[i, 1:-1]
+            alpha_i = 1.0 / mass_ratio[i, 1:-1]
             Rvn[i, :] = (
                 (dt * b[i]) * alpha_i * (A_csr @ (un[i, 1:-1] + 0.5 * ht * vn[i, 1:-1]))
                 + (1.0 + alpha_i * z[i]) * vn[i, 1:-1]
                 + ht * alpha_i * (fn1[i, 1:-1] + fn2[i, 1:-1])
-                + dt * vl2[i] / vt2[i] * e_vals[i])
+                + dt * vl2[i] / vt2[i] * e_vals[i]
+            )
             Rvb[i, :] = (
                 (dt * b[i]) * alpha_i * (A_csr @ (ub[i, 1:-1] + 0.5 * ht * vb[i, 1:-1]))
                 + (1.0 + alpha_i * z[i]) * vb[i, 1:-1]
-                + ht * alpha_i * (fb1[i, 1:-1] + fb2[i, 1:-1]))
-
+                + ht * alpha_i * (fb1[i, 1:-1] + fb2[i, 1:-1])
+            )
 
         # Inject explicit half of spacer reactions into the RHS and
         # assemble the implicit block matrix on the LHS
@@ -306,7 +351,8 @@ def solve(
             vb,
             Rvn,
             Rvb,
-            1./mass_ratio,)
+            1.0 / mass_ratio,
+        )
 
         # Solve jointly for v^{n+1} across all cables.
         # State layout: [vn_0, vb_0, vn_1, vb_1, ...] of length 2*nc*n
@@ -332,9 +378,27 @@ def solve(
 
         if (k + 1) % parameters.rr == 0:
             k_out = (k // parameters.rr) + 1
-            _record(results, k_out, s, ds, C, vt2, un, ub, L_bd, bundle, geoms, dpos_stat, mass_ratio)
+            _record(
+                results,
+                k_out,
+                s,
+                ds,
+                C,
+                vt2,
+                un,
+                ub,
+                L_bd,
+                bundle,
+                geoms,
+                dpos_stat,
+                mass_ratio,
+            )
             FN[k_out, :, :] = fn2 * to_newtons[:, None]
             FB[k_out, :, :] = fb2 * to_newtons[:, None]
+            un_dim[k_out, :, :] = un * L_bd
+            ub_dim[k_out, :, :] = ub * L_bd
+            VN[k_out, :, :] = vn * uAd
+            VB[k_out, :, :] = vb * uAd
             pb.update(parameters.rr)
 
     pb.close()
@@ -347,7 +411,10 @@ def solve(
         geom = geoms[i]
         offset_y, offset_z = bundle.geometry[i]
 
-        pos_f = _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom) + dpos_stat[i]
+        pos_f = (
+            _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom)
+            + dpos_stat[i]
+        )
         pos_f[1] += offset_y
         pos_f[2] += offset_z
         vel_f = vn[i, :] * uAd * geom.en + vb[i, :] * uAd * geom.eb
@@ -356,10 +423,14 @@ def solve(
         res.data.attrs["ds"] = np.asarray(ds, dtype=float)
         res.data.attrs["FN"] = FN[:, i, :]
         res.data.attrs["FB"] = FB[:, i, :]
+        res.data.attrs["un"] = un_dim[:, i, :]
+        res.data.attrs["ub"] = ub_dim[:, i, :]
+        res.data.attrs["vn"] = VN[:, i, :]
+        res.data.attrs["vb"] = VB[:, i, :]
 
     return results
 
-    
+
 def _prepare_spacers(
     bundle: Bundle,
     ns: int,
@@ -404,9 +475,9 @@ def _prepare_spacers(
     new_ds : numpy.ndarray
         Updated normalized curvilinear grid spacings.
 
-    New mesh can be plotted with plot_mesh_adaptation (from slenderpy.smulation): 
+    New mesh can be plotted with plot_mesh_adaptation (from slenderpy.smulation):
     plot_mesh_adaptation(ds_old: np.ndarray, ds_new: np.ndarray, x_center: float, w_nd: float, case_name: str)
-    
+
     """
     s = np.linspace(0.0, 1.0, ns)
     ds = np.diff(s)
@@ -414,7 +485,7 @@ def _prepare_spacers(
     data = []
     new_ds = ds
     for spacer in bundle.spacers:
-        if not bundle.is_2d:
+        if not spacer.is_2d:
             # 1D spacer: nearest interior node
             full_idx_left = int(round(spacer.s * (ns - 1)))
             full_idx_right = full_idx_left
@@ -453,7 +524,7 @@ def _prepare_spacers(
                 if (idx_left + 1) != idx_right:
                     n_spacer = idx_right - (idx_left + 1)
                     ns -= n_spacer
-                    new_ds = ds[:ns-1]
+                    new_ds = ds[: ns - 1]
                     ds = new_ds
             else:
                 new_ds = np.zeros(ns)
@@ -479,13 +550,14 @@ def _prepare_spacers(
         ds_R = 0.5 * (ds[full_idx_right - 1] + ds[full_idx_right])
         ds_local = 0.5 * (ds_L + ds_R)
         edges_nd = []
-        
+
         for e in spacer.edges:
             m = 0.5 * float(m_cb[e.i] + m_cb[e.j])
-            k_scale = 4.0 * m * g *ds_local
+            k_scale = 4.0 * m * g * ds_local
             c_scale = k_scale * tAd
-            j_scale = m * g * ds_local * (w_dim ** 2)
-            edges_nd.append({
+            j_scale = m * g * ds_local * (w_dim**2)
+            edges_nd.append(
+                {
                     "i": e.i,
                     "j": e.j,
                     "K_nd_n": e.k_n / k_scale,
@@ -494,22 +566,27 @@ def _prepare_spacers(
                     "C_nd_b": e.c_b / c_scale,
                     "delta_n": e.delta_n / L,
                     "delta_b": e.delta_b / L,
-                    "J_b_nd": 0.0 if (not bundle.is_2d or e.j_b == 0.0) else e.j_b / j_scale,
-                    "J_t_nd": 0.0 if (not bundle.is_2d or e.j_t == 0.0) else e.j_t / j_scale,
+                    "J_b_nd": 0.0
+                    if (not spacer.is_2d or e.j_b == 0.0)
+                    else e.j_b / j_scale,
+                    "J_t_nd": 0.0
+                    if (not spacer.is_2d or e.j_t == 0.0)
+                    else e.j_t / j_scale,
                     "width_nd": w_nd,
                     "m_lin_L": (e.m / 4.0) / (L * ds_L),
                     "m_lin_R": (e.m / 4.0) / (L * ds_R),
-                })
+                }
+            )
 
         data.append(
             {
                 "interior_idx_left": interior_idx_left,
                 "interior_idx_right": interior_idx_right,
                 "edges": edges_nd,
-            })
+            }
+        )
 
     return data, ns, new_ds
-
 
 
 def _record(
@@ -526,8 +603,8 @@ def _record(
     geoms: List,
     dpos_stat: np.ndarray,
     mass_ratio: Optional[np.ndarray] = None,
-    ) -> None:
-    
+) -> None:
+
     names = ["x", "y", "z", "dtension"]
 
     for i, res in enumerate(results):
@@ -537,21 +614,23 @@ def _record(
         geom = geoms[i]
         offset_y, offset_z = bundle.geometry[i]
 
-        pos = _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom) + dpos_stat[i]
+        pos = (
+            _to_global(ut_i * L_bd, un[i, :] * L_bd, ub[i, :] * L_bd, geom)
+            + dpos_stat[i]
+        )
         x_i = pos[0]
         y_i = pos[1] + offset_y
         z_i = pos[2] + offset_z
         dtension_i = bundle.cables[i].axial_stiffness * ef_i
 
-        fraction = geom.x / bundle.spans[i].length
-        res.update(k, fraction, names, [x_i, y_i, z_i, dtension_i])
-
+        res.update(k, s, names, [x_i, y_i, z_i, dtension_i])
 
 
 def _fill_initial(
     target: np.ndarray,
     component: Optional[List[Optional[np.ndarray]]],
     scale: float,
+    s: np.ndarray,
 ) -> None:
     """Copy non-None per-sub-conductor initial values into ``target``,
     multiplied by ``scale`` (the non-dimensionalisation factor). A None
@@ -562,8 +641,13 @@ def _fill_initial(
         return
     for i, arr in enumerate(component):
         if arr is not None:
-            target[i, :] = np.asarray(arr, dtype=float) * scale
-
+            if callable(arr):
+                tab = arr(s)
+            else:
+                tab = arr
+            target[i, :] = np.asarray(tab, dtype=float) * scale
+        else:
+            continue
 
 
 def _eval_force(
@@ -581,7 +665,7 @@ def _eval_force(
     m: np.ndarray,
     g: float,
     geometry: List[Tuple[float, float]],
-    geoms: List[Geometry],
+    geoms: List[_Geometry],
     dpos_stat: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """
@@ -656,7 +740,6 @@ def _eval_force(
     return fn1, fn2, fb1, fb2
 
 
-
 def _utef(
     un: np.ndarray,
     ub: np.ndarray,
@@ -671,7 +754,7 @@ def _utef(
     Faithful reimplementation of _cable_utils.utef.
     """
     if mass_ratio is None:
-        mr = 1.0  
+        mr = 1.0
     else:
         mr = mass_ratio
     h = -mr / vt2 * un + 0.5 * ((C @ un) ** 2 + (C @ ub) ** 2)
@@ -730,13 +813,12 @@ def _assemble_with_spacers(
     # binormal (K_b, Cd_b, Jt) translational and rotational/torsional
     # parameters, and inject the explicit part of the reactions into Rvn/Rvb.
 
-    
     for sp_d in spacer_data:
         idx_L = sp_d["interior_idx_left"]
         idx_R = sp_d.get("interior_idx_right")
         if idx_R is None:
             idx_R = idx_L
-  
+
         full_L = idx_L + 1
         full_R = idx_R + 1
 
@@ -789,10 +871,17 @@ def _assemble_with_spacers(
             M_j_vb[idx_R, idx_L] += a_j_R * (coup_K_b - coup_J_b)
             M_j_vb[idx_R, idx_R] += a_j_R * (coup_K_b + coup_J_b)
 
-     
-            dun_2d = (un[i, full_L] + un[i, full_R]) - (un[j, full_L] + un[j, full_R]) - 2.0 * dn
+            dun_2d = (
+                (un[i, full_L] + un[i, full_R])
+                - (un[j, full_L] + un[j, full_R])
+                - 2.0 * dn
+            )
             dvn_2d = (vn[i, full_L] + vn[i, full_R]) - (vn[j, full_L] + vn[j, full_R])
-            dub_2d = (ub[i, full_L] + ub[i, full_R]) - (ub[j, full_L] + ub[j, full_R]) - 2.0 * db
+            dub_2d = (
+                (ub[i, full_L] + ub[i, full_R])
+                - (ub[j, full_L] + ub[j, full_R])
+                - 2.0 * db
+            )
             dvb_2d = (vb[i, full_L] + vb[i, full_R]) - (vb[j, full_L] + vb[j, full_R])
 
             f_i_n_trans = -K_n * dun_2d - 0.5 * (Cd_n + K_n * ht) * dvn_2d
@@ -825,7 +914,7 @@ def _assemble_with_spacers(
         idx_R = sp_d.get("interior_idx_right")
         if idx_R is None:
             idx_R = idx_L
-        
+
         full_L = idx_L + 1
         full_R = idx_R + 1
 
@@ -851,32 +940,101 @@ def _assemble_with_spacers(
             coup_J_n = dt * 0.5 * (Jb * ht)
             coup_J_b = dt * 0.5 * (Jt * ht)
 
-
-            base_i_vn =  (2 * i) * n
+            base_i_vn = (2 * i) * n
             base_j_vn = (2 * j) * n
             base_i_vb = (2 * i + 1) * n
             base_j_vb = (2 * j + 1) * n
 
             # Normal component (vn)
-            M_block[base_i_vn + idx_L, base_j_vn + idx_L] -= a_i_L * (coup_K_n + coup_J_n)
-            M_block[base_i_vn + idx_L, base_j_vn + idx_R] -= a_i_L * (coup_K_n - coup_J_n)
-            M_block[base_i_vn + idx_R, base_j_vn + idx_L] -= a_i_R * (coup_K_n - coup_J_n)
-            M_block[base_i_vn + idx_R, base_j_vn + idx_R] -= a_i_R * (coup_K_n + coup_J_n)
+            M_block[base_i_vn + idx_L, base_j_vn + idx_L] -= a_i_L * (
+                coup_K_n + coup_J_n
+            )
+            M_block[base_i_vn + idx_L, base_j_vn + idx_R] -= a_i_L * (
+                coup_K_n - coup_J_n
+            )
+            M_block[base_i_vn + idx_R, base_j_vn + idx_L] -= a_i_R * (
+                coup_K_n - coup_J_n
+            )
+            M_block[base_i_vn + idx_R, base_j_vn + idx_R] -= a_i_R * (
+                coup_K_n + coup_J_n
+            )
 
-            M_block[base_j_vn + idx_L, base_i_vn + idx_L] -= a_j_L * (coup_K_n + coup_J_n)
-            M_block[base_j_vn + idx_L, base_i_vn + idx_R] -= a_j_L * (coup_K_n - coup_J_n)
-            M_block[base_j_vn + idx_R, base_i_vn + idx_L] -= a_j_R * (coup_K_n - coup_J_n)
-            M_block[base_j_vn + idx_R, base_i_vn + idx_R] -= a_j_R * (coup_K_n + coup_J_n)
+            M_block[base_j_vn + idx_L, base_i_vn + idx_L] -= a_j_L * (
+                coup_K_n + coup_J_n
+            )
+            M_block[base_j_vn + idx_L, base_i_vn + idx_R] -= a_j_L * (
+                coup_K_n - coup_J_n
+            )
+            M_block[base_j_vn + idx_R, base_i_vn + idx_L] -= a_j_R * (
+                coup_K_n - coup_J_n
+            )
+            M_block[base_j_vn + idx_R, base_i_vn + idx_R] -= a_j_R * (
+                coup_K_n + coup_J_n
+            )
 
-            # Binormal component (vb) 
-            M_block[base_i_vb + idx_L, base_j_vb + idx_L] -= a_i_L * (coup_K_b + coup_J_b)
-            M_block[base_i_vb + idx_L, base_j_vb + idx_R] -= a_i_L * (coup_K_b - coup_J_b)
-            M_block[base_i_vb + idx_R, base_j_vb + idx_L] -= a_i_R * (coup_K_b - coup_J_b)
-            M_block[base_i_vb + idx_R, base_j_vb + idx_R] -= a_i_R * (coup_K_b + coup_J_b)
+            # Binormal component (vb)
+            M_block[base_i_vb + idx_L, base_j_vb + idx_L] -= a_i_L * (
+                coup_K_b + coup_J_b
+            )
+            M_block[base_i_vb + idx_L, base_j_vb + idx_R] -= a_i_L * (
+                coup_K_b - coup_J_b
+            )
+            M_block[base_i_vb + idx_R, base_j_vb + idx_L] -= a_i_R * (
+                coup_K_b - coup_J_b
+            )
+            M_block[base_i_vb + idx_R, base_j_vb + idx_R] -= a_i_R * (
+                coup_K_b + coup_J_b
+            )
 
-            M_block[base_j_vb + idx_L, base_i_vb + idx_L] -= a_j_L * (coup_K_b + coup_J_b)
-            M_block[base_j_vb + idx_L, base_i_vb + idx_R] -= a_j_L * (coup_K_b - coup_J_b)
-            M_block[base_j_vb + idx_R, base_i_vb + idx_L] -= a_j_R * (coup_K_b - coup_J_b)
-            M_block[base_j_vb + idx_R, base_i_vb + idx_R] -= a_j_R * (coup_K_b + coup_J_b)
+            M_block[base_j_vb + idx_L, base_i_vb + idx_L] -= a_j_L * (
+                coup_K_b + coup_J_b
+            )
+            M_block[base_j_vb + idx_L, base_i_vb + idx_R] -= a_j_L * (
+                coup_K_b - coup_J_b
+            )
+            M_block[base_j_vb + idx_R, base_i_vb + idx_L] -= a_j_R * (
+                coup_K_b - coup_J_b
+            )
+            M_block[base_j_vb + idx_R, base_i_vb + idx_R] -= a_j_R * (
+                coup_K_b + coup_J_b
+            )
 
     return M_block.tocsr(), Rvn, Rvb
+
+
+def calc_delta(
+    cable_i: Conductor,
+    span_i: Span,
+    cable_j: Conductor,
+    span_j: Span,
+    s: float,
+    offset_i: tuple[float, float] = (0.0, 0.0),
+    offset_j: tuple[float, float] = (0.0, 0.0),
+    rest: tuple[float, float] | None = None,
+) -> tuple[float, float]:
+    
+    if not (0.0 < s < 1.0):
+        raise ValueError(f"s must be strictly inside (0, 1), got {s}")
+
+    # 3-point grid so _geometry's x[0], x[-1] pinning lands on 0 and 1,
+    # leaving index 1 as the exact catenary state at s.
+    s_pts = np.array([0.0, float(s), 1.0])
+    geom_i = _geometry(cable_i, span_i, 3, s=s_pts)
+    geom_j = _geometry(cable_j, span_j, 3, s=s_pts)
+
+    if rest is None:
+        rest_y = offset_j[0] - offset_i[0]
+        rest_z = offset_j[1] - offset_i[1]
+    else:
+        rest_y, rest_z = rest
+
+    pos_i = geom_i.equilibrium() + np.array([[0.0], [offset_i[0]], [offset_i[1]]])
+    pos_j = geom_j.equilibrium() + np.array([[0.0], [offset_j[0]], [offset_j[1]]])
+    gap = (pos_j - pos_i) - np.array([[0.0], [rest_y], [rest_z]])
+
+    un_i, ub_i, _, _ = _to_local(geom_i.equilibrium() + gap, None, geom_i)
+    un_j, ub_j, _, _ = _to_local(geom_j.equilibrium() - gap, None, geom_j)
+
+    delta_n = float(0.5 * (un_i[1] - un_j[1]))
+    delta_b = float(0.5 * (ub_i[1] - ub_j[1]))
+    return delta_n, delta_b

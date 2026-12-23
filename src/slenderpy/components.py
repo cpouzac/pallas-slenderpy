@@ -35,9 +35,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-import numpy as np
+from typing import List, Tuple
 
-from typing import Tuple
+import numpy as np
 
 from slenderpy.boundary_condition import BoundaryCondition
 
@@ -167,8 +167,6 @@ class SpacerEdge:
         Translational damping (N.s/m), in the normal direction.
     m: float
         Mass of the spacer (kg).
-    is_2d: bool, optional
-        Inicates if the SpacerEdge is 2D or not.
         Default is False.
     delta_n, delta_b : float, optional
         Rest offset (m) between sub-conductor i and sub-conductor j in the
@@ -183,9 +181,6 @@ class SpacerEdge:
     j_b : float, optional
         Angular stiffness of the restoring moment about binormal direction, in N/rad.
         Default is 0.
-    width: float, optional
-        Spacer width (direction of the cable).
-        Default is 0.
     l0: float, optional
         Spacer length.
         Default is 1.0.
@@ -198,25 +193,15 @@ class SpacerEdge:
     c_n: float
     k_b: float
     c_b: float
-    m: float
-    is_2d: bool = False
+    m: float = 0.0
     delta_n: float = 0.0
     delta_b: float = 0.0
     j_b: float = 0.0
     j_t: float = 0.0
-    width: float = 0.0
     l0: float = 1.0
     
 
     def __post_init__(self) -> None:
-        if not self.is_2d:
-            object.__setattr__(self, 'delta_n', 0.0)
-            object.__setattr__(self, 'delta_b', 0.0)
-            object.__setattr__(self, 'j_b', 0.0)
-            object.__setattr__(self, 'j_t', 0.0)
-            object.__setattr__(self, 'width', 0.0)
-            object.__setattr__(self, 'l0', 1.0)
-
         if self.i == self.j:
             raise ValueError("SpacerEdge endpoints i and j must differ")
         if self.i < 0 or self.j < 0:
@@ -233,8 +218,6 @@ class SpacerEdge:
             raise ValueError("SpacerEdge j_t must be non-negative")
         if self.j_b < 0.0:
             raise ValueError("SpacerEdge j_b must be non-negative")
-        if self.width < 0.0:
-            raise ValueError("SpacerEdge width must be non-negative")
 
  
 
@@ -267,20 +250,11 @@ class Spacer:
         if len(self.edges) == 0:
             raise ValueError("Spacer must have at least one edge")
 
-        edges_2d_flags = [edge.is_2d for edge in self.edges]
-
-        if len(set(edges_2d_flags)) > 1:
-            raise ValueError("All SpacerEdges within a Spacer must have the same dimension (= same is_2d value)")
-
-        width_flags = [edge.width for edge in self.edges]
-        if len(set(width_flags)) > 1:
-            raise ValueError("All SpacerEdges within a Spacer must have the same width")
-
-
-        common_is_2d = edges_2d_flags[0]
-        object.__setattr__(self, 'is_2d', common_is_2d)
-        common_width = width_flags[0]
-        object.__setattr__(self, 'width', common_width)
+        if not self.is_2d:
+            object.__setattr__(self, "width", 0.0)
+          
+        
+        
    
 
 
@@ -309,8 +283,6 @@ class Bundle:
 
     Attributes
     ----------
-    is_2d: boolean
-        Inicates if the bundle spacers are 2D or not.
     nc: int
         Number of cables in the bundle.
     """
@@ -350,7 +322,6 @@ class Bundle:
             spacer_2d_flags = [sp.is_2d for sp in spacers]
             if len(set(spacer_2d_flags)) > 1:
                 raise ValueError("All Spacers within a Bundle must have the same dimension (= same is_2d value)")
-            self.is_2d = spacer_2d_flags[0]
         
         self.nc = len(self.cables)
 
